@@ -211,6 +211,9 @@ LOGIN_REDIRECT_URL = "/"
 LOGOUT_REDIRECT_URL = os.environ.get("LOGOUT_REDIRECT_URL", "login")
 
 # Reverse Proxy Authentication Configuration
+# Read-only payroll API for SuperCarteira (core/api_payroll.py); empty disables the endpoint
+SUPERCARTEIRA_API_TOKEN = os.environ.get("SUPERCARTEIRA_API_TOKEN", "")
+
 PROXY_AUTH_ENABLED = os.environ.get("PROXY_AUTH_ENABLED", "True") == "True"
 PROXY_AUTH_USERNAME_HEADER = os.environ.get(
     "PROXY_AUTH_USERNAME_HEADER", "X-Auth-Request-Preferred-Username"

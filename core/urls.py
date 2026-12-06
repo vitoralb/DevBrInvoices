@@ -160,6 +160,7 @@ urlpatterns = [
         name="remove_certificate",
     ),
     path("api/cep/<str:cep>/", views.api_cep_view, name="api_cep"),
+    path("api/v1/payroll/", __import__("core.api_payroll", fromlist=["api_payroll"]).api_payroll, name="api_payroll"),
     path("api/cnpj/<str:cnpj>/", views.api_cnpj_view, name="api_cnpj"),
     path(
         "api/taxes/",
