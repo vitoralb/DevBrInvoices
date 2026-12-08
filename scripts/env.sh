@@ -31,6 +31,16 @@ log_error() {
     echo -e "${RED}[ERROR]${NC} $1" >&2
 }
 
+resolve_bfr_cache_bust() {
+    local sha
+    sha=$(git ls-remote https://github.com/Engenere/BrazilFiscalReport.git refs/heads/main 2>/dev/null | awk '{print $1}' | head -n 1 || true)
+    if [ -n "$sha" ]; then
+        echo "$sha"
+    else
+        date +%s
+    fi
+}
+
 get_running_dev_ports() {
     docker ps --filter "name=notas-dev-" --filter "name=-web-1" --filter "status=running" --format "{{.Names}}" 2>/dev/null \
         | sed -E 's/.*notas-dev-([0-9]+)-web-1.*/\1/' \
@@ -115,44 +125,32 @@ cmd_spawn_dev() {
         return 0
     fi
 
-    # Reference mode: build image from git archive of the ref
+    local bfr_bust
+    bfr_bust=$(resolve_bfr_cache_bust)
+
+    # Reference mode: build image directly from git archive of the ref
     if [ -n "$ref" ]; then
-        log_info "Reference mode requested for ref '${ref}' on port ${target_port} (BIND=${bind})..."
+        log_info "Reference mode requested for ref '${ref}' on port ${target_port} (BIND=${bind}, BrazilFiscalReport ref: ${bfr_bust:0:12})..."
         if ! git rev-parse --verify "${ref}^{commit}" >/dev/null 2>&1; then
             log_error "Git ref '${ref}' not found."
             exit 1
         fi
 
-        if ! docker image inspect notas-web:latest >/dev/null 2>&1; then
-            log_info "Base image notas-web:latest not found. Building base production image first..."
-            docker compose -f "$PROD_COMPOSE" build
-        fi
-
         log_info "Packaging git archive of ref '${ref}' and building image ${image}..."
-        local tmpdir
+        local tmpdir build_rc=0
         tmpdir=$(mktemp -d)
         git archive "${ref}" | tar -x -C "$tmpdir"
-        cat << 'EOF' > "$tmpdir/Dockerfile"
-FROM notas-web:latest
-WORKDIR /app
-RUN rm -rf /app/*
-COPY . /app/
-RUN SECRET_KEY=build-temp-key python manage.py collectstatic --noinput
-EOF
-        docker build -t "$image" "$tmpdir"
+        docker build --build-arg "BRAZIL_FISCAL_REPORT_CACHE_BUST=${bfr_bust}" -t "$image" "$tmpdir" || build_rc=$?
         rm -rf "$tmpdir"
+        if [ $build_rc -ne 0 ]; then
+            log_error "Failed to build image ${image} from git ref '${ref}'."
+            exit $build_rc
+        fi
         log_success "Image ${image} built from git ref '${ref}'."
     else
-        # Active work mode: tag notas-web:latest if notas-dev:<port> does not exist
-        if ! docker image inspect "$image" >/dev/null 2>&1; then
-            if docker image inspect notas-web:latest >/dev/null 2>&1; then
-                docker tag notas-web:latest "$image"
-            else
-                log_info "Building base image for development..."
-                docker compose -f "$PROD_COMPOSE" build
-                docker tag notas-web:latest "$image"
-            fi
-        fi
+        # Active work mode: build image on spawn so latest BrazilFiscalReport and requirements are installed
+        log_info "Building development image ${image} (BrazilFiscalReport ref: ${bfr_bust:0:12})..."
+        docker build --build-arg "BRAZIL_FISCAL_REPORT_CACHE_BUST=${bfr_bust}" -t "$image" .
     fi
 
     local compose_args=("-p" "$project" "-f" "$DEV_COMPOSE")
@@ -161,7 +159,7 @@ EOF
     fi
 
     run_dev_compose() {
-        DEV_PROJECT_NAME="$project" DEV_PORT="$target_port" DEV_DATA_DIR="$data_dir" DEV_IMAGE="$image" \
+        DEV_PROJECT_NAME="$project" DEV_PORT="$target_port" DEV_DATA_DIR="$data_dir" DEV_IMAGE="$image" BRAZIL_FISCAL_REPORT_CACHE_BUST="$bfr_bust" \
             docker compose "${compose_args[@]}" "$@"
     }
 
@@ -461,8 +459,10 @@ cmd_upgrade_prod() {
         exit 1
     fi
 
-    log_info "Building production Docker image from current repository state..."
-    docker compose -f "$PROD_COMPOSE" build
+    local bfr_bust
+    bfr_bust=$(resolve_bfr_cache_bust)
+    log_info "Building production Docker image from current repository state (BrazilFiscalReport ref: ${bfr_bust:0:12})..."
+    BRAZIL_FISCAL_REPORT_CACHE_BUST="$bfr_bust" docker compose -f "$PROD_COMPOSE" build
 
     log_info "Recreating production containers..."
     docker compose -f "$PROD_COMPOSE" up -d

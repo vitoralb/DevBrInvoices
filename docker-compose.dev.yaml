@@ -22,7 +22,10 @@ services:
 
   web:
     image: ${DEV_IMAGE:-notas-dev:8081}
-    build: .
+    build:
+      context: .
+      args:
+        BRAZIL_FISCAL_REPORT_CACHE_BUST: ${BRAZIL_FISCAL_REPORT_CACHE_BUST:-1}
     command: python manage.py runserver 0.0.0.0:8080
     volumes:
       - ${DEV_DATA_DIR:-./dev_data_8081}/media:/app/media
@@ -44,7 +47,10 @@ services:
 
   celery-worker:
     image: ${DEV_IMAGE:-notas-dev:8081}
-    build: .
+    build:
+      context: .
+      args:
+        BRAZIL_FISCAL_REPORT_CACHE_BUST: ${BRAZIL_FISCAL_REPORT_CACHE_BUST:-1}
     command: celery -A config worker -l INFO
     volumes:
       - ${DEV_DATA_DIR:-./dev_data_8081}/media:/app/media
@@ -63,7 +69,10 @@ services:
 
   celery-beat:
     image: ${DEV_IMAGE:-notas-dev:8081}
-    build: .
+    build:
+      context: .
+      args:
+        BRAZIL_FISCAL_REPORT_CACHE_BUST: ${BRAZIL_FISCAL_REPORT_CACHE_BUST:-1}
     command: celery -A config beat -l INFO -s /tmp/celerybeat-schedule
     volumes:
       - ${DEV_DATA_DIR:-./dev_data_8081}/media:/app/media

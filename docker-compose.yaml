@@ -21,7 +21,10 @@ services:
     restart: unless-stopped
 
   web:
-    build: .
+    build:
+      context: .
+      args:
+        BRAZIL_FISCAL_REPORT_CACHE_BUST: ${BRAZIL_FISCAL_REPORT_CACHE_BUST:-1}
     command: gunicorn config.wsgi:application --bind 0.0.0.0:8080 --workers 3 --threads 2
     volumes:
       - ./media:/app/media
@@ -39,7 +42,10 @@ services:
     restart: unless-stopped
 
   celery-worker:
-    build: .
+    build:
+      context: .
+      args:
+        BRAZIL_FISCAL_REPORT_CACHE_BUST: ${BRAZIL_FISCAL_REPORT_CACHE_BUST:-1}
     command: celery -A config worker -l INFO
     volumes:
       - ./media:/app/media
@@ -55,7 +61,10 @@ services:
     restart: unless-stopped
 
   celery-beat:
-    build: .
+    build:
+      context: .
+      args:
+        BRAZIL_FISCAL_REPORT_CACHE_BUST: ${BRAZIL_FISCAL_REPORT_CACHE_BUST:-1}
     command: celery -A config beat -l INFO -s /tmp/celerybeat-schedule
     volumes:
       - ./media:/app/media
