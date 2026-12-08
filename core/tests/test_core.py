@@ -567,6 +567,8 @@ class NFSeProviderAbstractionTests(TestCase):
             gzip.compress(fake_nfse_xml.encode("utf-8"))
         ).decode("utf-8")
 
+        dps_urls = []
+
         def side_effect_get(url, *args, **kwargs):
             class MockResp:
                 def __init__(self, sc, j):
@@ -581,6 +583,7 @@ class NFSeProviderAbstractionTests(TestCase):
                     return "OK"
 
             if "/dps/" in url:
+                dps_urls.append(url)
                 return MockResp(
                     200,
                     {
@@ -597,11 +600,14 @@ class NFSeProviderAbstractionTests(TestCase):
         result = provider.emitir_nfse(self.invoice)
         self.assertTrue(result.sucesso)
         self.assertEqual(result.numero_nf, "88888")
+        self.assertEqual(len(dps_urls), 1)
+        self.assertNotIn("/dps/DPS", dps_urls[0])
+        dps_id_segment = dps_urls[0].rsplit("/dps/", 1)[-1]
+        self.assertEqual(len(dps_id_segment), 42)
+        self.assertTrue(dps_id_segment.isdigit())
         mock_post.assert_not_called()
 
-    @patch("core.utils.http.requests.post")
-    @patch("core.utils.http.requests.get")
-    def test_nacional_emitir_cnc_habilitado_includes_im(self, mock_get, mock_post):
+    def _assert_cnc_authorized_emission(self, mock_get, mock_post, inf_cad_extra=None):
         import gzip
         import base64
         from core.nfse.nacional.provider import NacionalProvider
@@ -610,6 +616,14 @@ class NFSeProviderAbstractionTests(TestCase):
         fake_b64 = base64.b64encode(
             gzip.compress(fake_nfse_xml.encode("utf-8"))
         ).decode("utf-8")
+
+        inf_cad = {
+            "Inscricao": self.company.cnpj_clean,
+            "InscricaoMunicipal": "000000072611693",
+            "SituacaoEmissaoNFSe": "HABILITADO",
+        }
+        if inf_cad_extra:
+            inf_cad.update(inf_cad_extra)
 
         def side_effect_get(url, *args, **kwargs):
             class MockResp:
@@ -631,11 +645,7 @@ class NFSeProviderAbstractionTests(TestCase):
                         "ListaCadastroMunicipal": [
                             {
                                 "CodigoMunicipio": int(self.company.address_city_ibge),
-                                "InfCad": {
-                                    "Inscricao": self.company.cnpj_clean,
-                                    "InscricaoMunicipal": "000000072611693",
-                                    "SituacaoEmissaoNFSe": "HABILITADO",
-                                },
+                                "InfCad": inf_cad,
                             }
                         ],
                         "StatusProcessamento": "DOCUMENTOS_LOCALIZADOS",
@@ -678,50 +688,74 @@ class NFSeProviderAbstractionTests(TestCase):
 
     @patch("core.utils.http.requests.post")
     @patch("core.utils.http.requests.get")
+    def test_nacional_emitir_cnc_habilitado_includes_im(self, mock_get, mock_post):
+        self._assert_cnc_authorized_emission(mock_get, mock_post)
+
+    @patch("core.utils.http.requests.post")
+    @patch("core.utils.http.requests.get")
+    def test_nacional_emitir_cnc_autorizado_includes_im(self, mock_get, mock_post):
+        self._assert_cnc_authorized_emission(
+            mock_get,
+            mock_post,
+            inf_cad_extra={
+                "SituacaoEmissaoNFSe": "AUTORIZADO",
+                "SituacaoContribuinteCNC": "ATIVO",
+            },
+        )
+
+    @patch("core.utils.http.requests.post")
+    @patch("core.utils.http.requests.get")
     def test_nacional_emitir_cnc_desabilitado_aborts_emission(self, mock_get, mock_post):
         from core.nfse.nacional.provider import NacionalProvider
 
-        def side_effect_get(url, *args, **kwargs):
-            class MockResp:
-                def __init__(self, sc, j):
-                    self.status_code = sc
-                    self._j = j
+        for blocked_status in ("DESABILITADO", "SUSPENSO"):
+            with self.subTest(status=blocked_status):
+                mock_get.reset_mock()
+                mock_post.reset_mock()
 
-                def json(self):
-                    return self._j
+                def side_effect_get(url, *args, _status=blocked_status, **kwargs):
+                    class MockResp:
+                        def __init__(self, sc, j):
+                            self.status_code = sc
+                            self._j = j
 
-                @property
-                def text(self):
-                    return "OK"
+                        def json(self):
+                            return self._j
 
-            if "/cnc/consulta/cad" in url:
-                return MockResp(
-                    200,
-                    {
-                        "ListaCadastroMunicipal": [
+                        @property
+                        def text(self):
+                            return "OK"
+
+                    if "/cnc/consulta/cad" in url:
+                        return MockResp(
+                            200,
                             {
-                                "CodigoMunicipio": int(self.company.address_city_ibge),
-                                "InfCad": {
-                                    "Inscricao": self.company.cnpj_clean,
-                                    "InscricaoMunicipal": "000000072611693",
-                                    "SituacaoEmissaoNFSe": "DESABILITADO",
-                                },
-                            }
-                        ],
-                        "StatusProcessamento": "DOCUMENTOS_LOCALIZADOS",
-                    },
+                                "ListaCadastroMunicipal": [
+                                    {
+                                        "CodigoMunicipio": int(self.company.address_city_ibge),
+                                        "InfCad": {
+                                            "Inscricao": self.company.cnpj_clean,
+                                            "InscricaoMunicipal": "000000072611693",
+                                            "SituacaoEmissaoNFSe": _status,
+                                        },
+                                    }
+                                ],
+                                "StatusProcessamento": "DOCUMENTOS_LOCALIZADOS",
+                            },
+                        )
+                    return MockResp(404, {})
+
+                mock_get.side_effect = side_effect_get
+
+                provider = NacionalProvider()
+                result = provider.emitir_nfse(self.invoice)
+                self.assertFalse(result.sucesso)
+                self.assertTrue(
+                    any("não está habilitado para emissão" in err for err in result.erros)
                 )
-            return MockResp(404, {})
-
-        mock_get.side_effect = side_effect_get
-
-        provider = NacionalProvider()
-        result = provider.emitir_nfse(self.invoice)
-        self.assertFalse(result.sucesso)
-        self.assertTrue(any("não está habilitado para emissão" in err for err in result.erros))
-        self.assertTrue(any("DESABILITADO" in err for err in result.erros))
-        # Ensure Sefin Nacional was NEVER called
-        mock_post.assert_not_called()
+                self.assertTrue(any(blocked_status in err for err in result.erros))
+                # Ensure Sefin Nacional was NEVER called
+                mock_post.assert_not_called()
 
     @patch("core.utils.http.requests.post")
     @patch("core.utils.http.requests.get")

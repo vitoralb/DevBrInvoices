@@ -759,16 +759,25 @@ class CbsIbsFormsValidationTests(TestCase):
 
 @override_settings(NFSE_NACIONAL_LAYOUT_VERSION="1.02")
 class CbsIbsDpsV102AndRelease3Tests(_BaseCbsIbsDpsTests):
-    def _validate_xsd(self, xml_str: str, *xsd_rel_parts: str):
+    def _validate_xsd(
+        self, xml_str: str, *xsd_rel_parts: str, normalize_v102_versao: bool = False
+    ):
         xsd_path = os.path.join(str(settings.BASE_DIR), *xsd_rel_parts)
         self.assertTrue(os.path.exists(xsd_path), f"XSD schema file not found at {xsd_path}")
         xmlschema = etree.XMLSchema(etree.parse(xsd_path))
         doc = etree.fromstring(xml_str.encode("utf-8"))
+        if normalize_v102_versao:
+            # The 20261124 Release 2 XSD zip still defines TVerNFSe as 1\.00|1\.01,
+            # while live Release 3 SefinNacional_1.8.0 requires versao="1.02".
+            self.assertEqual(doc.attrib.get("versao"), "1.02")
+            doc.attrib["versao"] = "1.01"
         is_valid = xmlschema.validate(doc)
         error_messages = [f"{err.message} (line {err.line})" for err in xmlschema.error_log]
         self.assertTrue(is_valid, f"XSD validation failed: {error_messages}")
 
-    def _validate_v102_dps_xsd(self, signed_xml: str):
+    def _validate_v102_dps_xsd(
+        self, signed_xml: str, normalize_v102_versao: bool = True
+    ):
         self._validate_xsd(
             signed_xml,
             "core",
@@ -777,6 +786,7 @@ class CbsIbsDpsV102AndRelease3Tests(_BaseCbsIbsDpsTests):
             "xsd",
             "esquemas-xsd-producao-restrita-20261124",
             "DPS_v1.01.xsd",
+            normalize_v102_versao=normalize_v102_versao,
         )
 
     def test_v102_dps_without_ibscbs_has_inf_dps_fields_vfatura_and_validates_xsd(self):
@@ -788,6 +798,8 @@ class CbsIbsDpsV102AndRelease3Tests(_BaseCbsIbsDpsTests):
             self.invoice, self.company, 1, "4242"
         )
 
+        root = etree.fromstring(signed_xml.encode("utf-8"))
+        self.assertEqual(root.attrib.get("versao"), "1.02")
         self.assertNotIn("<IBSCBS>", signed_xml)
         self.assertIn("<finNFSe>0</finNFSe>", signed_xml)
         self.assertIn("<indDest>0</indDest>", signed_xml)
@@ -796,6 +808,20 @@ class CbsIbsDpsV102AndRelease3Tests(_BaseCbsIbsDpsTests):
         self.assertNotIn("<nFatura>", signed_xml)
         self.assertNotIn("<nContCambio>", signed_xml)
         self._validate_v102_dps_xsd(signed_xml)
+
+    def test_v102_dps_xml_version_override_101_validates_directly(self):
+        self.company.enable_cbs_ibs = True
+        self.company.save()
+
+        with override_settings(NFSE_NACIONAL_V102_XML_VERSION="1.01"):
+            provider = NacionalProvider()
+            _, signed_xml, _ = provider._build_and_sign_dps(
+                self.invoice, self.company, 11, "4242"
+            )
+
+        root = etree.fromstring(signed_xml.encode("utf-8"))
+        self.assertEqual(root.attrib.get("versao"), "1.01")
+        self._validate_v102_dps_xsd(signed_xml, normalize_v102_versao=False)
 
     def test_v102_dps_with_export_cst_410_omits_cindop_and_validates_xsd(self):
         self.company.enable_cbs_ibs = True
@@ -1084,13 +1110,14 @@ class CbsIbsDpsV102AndRelease3Tests(_BaseCbsIbsDpsTests):
                 "xsd",
                 "esquemas-xsd-producao-restrita-20261124",
                 "pedRegEvento_v1.01.xsd",
+                normalize_v102_versao=True,
             )
 
     def test_danfse_smoke_renders_nt009_release2_and_3_xml(self):
         from brazilfiscalreport.danfse import Danfse, DanfseConfig
 
         xml = """<?xml version="1.0" encoding="UTF-8"?>
-        <NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.01">
+        <NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02">
           <infNFSe Id="NFS355030822123456780001950000000001234261204242A9K27">
             <xLocEmi>São Paulo</xLocEmi>
             <xLocPrestacao>São Paulo</xLocPrestacao>
@@ -1122,7 +1149,7 @@ class CbsIbsDpsV102AndRelease3Tests(_BaseCbsIbsDpsTests):
             <valores>
               <vLiq>2500.00</vLiq>
             </valores>
-            <DPS versao="1.01">
+            <DPS versao="1.02">
               <infDPS Id="DPS355030821234567800019504242000000000000001">
                 <tpAmb>2</tpAmb>
                 <dhEmi>2026-12-08T14:00:00-03:00</dhEmi>

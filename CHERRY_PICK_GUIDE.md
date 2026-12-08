@@ -29,7 +29,7 @@ Historically, `dev` diverged from `master` to develop Sefin Nacional RTC / NT009
   - `v1.02` (`core/nfse/nacional/schemas/v1_02/` + `core/nfse/nacional/xsd/esquemas-xsd-producao-restrita-20261124/`) — NT009 Releases 1–3 (`finNFSe` and `indDest` under `infDPS`, `comExt/vFatura`, `trib/CST` & `cClassTrib` without `gIBSCBS`, Rule `E0859` omitting `cIndOp` for `CST=410`).
 - **Environment variables** (`config/settings.py`):
   - `NFSE_NACIONAL_LAYOUT_VERSION`: defaults to `"1.01"` when `ENVIRONMENT=prod` and `"1.02"` when `ENVIRONMENT=dev`.
-  - `NFSE_NACIONAL_V102_XML_VERSION`: defaults to `"1.01"` (the XML `versao` attribute used by `v1.02` while `TVerNFSe` in the `20261124` XSD still restricts `versao` to `1.00|1.01`; set to `"1.02"` once final `v1.02` XSDs permit it).
+  - `NFSE_NACIONAL_V102_XML_VERSION`: defaults to `"1.02"` (the XML `versao` attribute required by live `SefinNacional_1.8.0` Release 3 as of `07/12/2026`; override to `"1.01"` only if targeting a `v1.02` endpoint still enforcing the older `20261124` `TVerNFSe` pattern).
   - `NFSE_NACIONAL_PROD_V102_URL` and `NFSE_NACIONAL_ADN_PROD_V102_URL`: optional production endpoint overrides used when `debug_mode=False` and `NFSE_NACIONAL_LAYOUT_VERSION="1.02"` (falling back to `NFSE_NACIONAL_PROD_URL` / `NFSE_NACIONAL_ADN_PROD_URL` with a warning if unset).
 
 When `NFSE_NACIONAL_LAYOUT_VERSION="1.01"` (the production default), `master` produces identical `v1.01` XML payloads and targets the existing production endpoints. Flipping production to `v1.02` is strictly an `.env` change once the new endpoints are verified.

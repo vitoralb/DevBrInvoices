@@ -276,7 +276,7 @@ NFSE_NACIONAL_LAYOUT_VERSION = (
     or ("1.02" if ENVIRONMENT == "dev" else "1.01")
 )
 NFSE_NACIONAL_V102_XML_VERSION = (
-    os.environ.get("NFSE_NACIONAL_V102_XML_VERSION", "1.01").strip() or "1.01"
+    os.environ.get("NFSE_NACIONAL_V102_XML_VERSION", "1.02").strip() or "1.02"
 )
 NFSE_NACIONAL_PROD_URL = os.environ.get(
     "NFSE_NACIONAL_PROD_URL", "https://sefin.nfse.gov.br/SefinNacional"

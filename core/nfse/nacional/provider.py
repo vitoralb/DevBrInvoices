@@ -43,6 +43,8 @@ BACEN_CURRENCY_MAP = {
     "BRL": "790",
 }
 
+CNC_ALLOWED_EMISSION_STATUSES = {"HABILITADO", "AUTORIZADO", "1"}
+
 
 def _decompress_gzip_b64(b64_str: str) -> Optional[str]:
     """Decompresses base64-encoded gzip content to string.
@@ -386,9 +388,11 @@ class NacionalProvider(NFSeProvider):
 
         Regras:
         - Se o CNC retornar documentos localizados para o CNPJ:
-          - Checa se SituacaoEmissaoNFSe == "HABILITADO" (case-insensitive).
-          - Se NÃO estiver HABILITADO: falha a emissão (habilitado=False).
-          - Se estiver HABILITADO: habilitado=True, IM obtida do CNC (ou da empresa).
+          - Checa se SituacaoEmissaoNFSe está entre CNC_ALLOWED_EMISSION_STATUSES
+            ("HABILITADO", "AUTORIZADO", "1", case-insensitive; Anexo III CNC define
+            cStatEmiss 0=Suspenso, 1=Autorizado).
+          - Se NÃO estiver autorizado/habilitado: falha a emissão (habilitado=False).
+          - Se estiver autorizado/habilitado: habilitado=True, IM obtida do CNC (ou da empresa).
         - Se o CNC retornar 404 / NENHUM_DOCUMENTO_LOCALIZADO:
           - Município não possui registros complementares no CNC para este CNPJ (ou não conveniado no CNC).
           - habilitado=True, im=None (para evitar a rejeição E0120).
@@ -479,7 +483,7 @@ class NacionalProvider(NFSeProvider):
             matching_cad = None
             for cad in cadastro_list:
                 inf_cad = cad.get("InfCad") or {}
-                insc = re.sub(r"\D", "", str(inf_cad.get("Inscricao") or ""))
+                insc = re.sub(r"[^0-9a-zA-Z]", "", str(inf_cad.get("Inscricao") or "")).upper()
                 cad_mun = str(cad.get("CodigoMunicipio") or "").strip()
                 if (not insc or insc == cnpj_prestador) and (
                     not cad_mun or cad_mun == str(cod_mun)
@@ -492,8 +496,8 @@ class NacionalProvider(NFSeProvider):
             inf_cad = matching_cad.get("InfCad") or {}
             situacao_emissao = str(inf_cad.get("SituacaoEmissaoNFSe") or "").strip()
 
-            # Se retornado o cadastro para o CNPJ e SituacaoEmissaoNFSe não estiver Habilitado, falhar a emissão
-            if situacao_emissao.upper() != "HABILITADO":
+            # Se retornado o cadastro para o CNPJ e SituacaoEmissaoNFSe não estiver autorizado/habilitado, falhar a emissão
+            if situacao_emissao.upper() not in CNC_ALLOWED_EMISSION_STATUSES:
                 motivo = (
                     f"Emissão de NFS-e rejeitada: o CNPJ {company.cnpj} não está habilitado para emissão "
                     f"no CNC do município {cod_mun} (Situação no CNC: '{situacao_emissao or 'NÃO INFORMADA'}')."
@@ -689,7 +693,7 @@ class NacionalProvider(NFSeProvider):
         ibscbs = None
         if layout_version == "1.02":
             dps_versao = (
-                getattr(settings, "NFSE_NACIONAL_V102_XML_VERSION", "1.01") or "1.01"
+                getattr(settings, "NFSE_NACIONAL_V102_XML_VERSION", "1.02") or "1.02"
             ).strip()
             if getattr(company, "enable_cbs_ibs", False):
                 cst = (str(getattr(invoice, "cst_ibs_cbs", "") or "").strip() or "410")[:3]
@@ -936,9 +940,11 @@ class NacionalProvider(NFSeProvider):
         self, id_dps: str, base_url: str, temp_cert_path: str
     ) -> Optional[EmitResult]:
         """Queries Sefin Nacional to check if the DPS was already issued (idempotency)."""
-        endpoint = f"{base_url}/dps/{id_dps}"
+        # GET /dps/{id} expects the 42-digit identifier without the XML "DPS" prefix (E2400).
+        dps_lookup_id = id_dps[3:] if id_dps.upper().startswith("DPS") else id_dps
+        endpoint = f"{base_url}/dps/{dps_lookup_id}"
         headers = {"Accept": "application/json"}
-        logger.info("Checking if DPS %s is already issued: %s", id_dps, endpoint)
+        logger.info("Checking if DPS %s is already issued: %s", dps_lookup_id, endpoint)
         resp = _logged_get(endpoint, headers=headers, cert=temp_cert_path, timeout=20)
         if resp.status_code == 200:
             data = resp.json()
@@ -1305,7 +1311,7 @@ class NacionalProvider(NFSeProvider):
         schemas = self._get_schemas(layout_version)
         event_versao = (
             (
-                getattr(settings, "NFSE_NACIONAL_V102_XML_VERSION", "1.01") or "1.01"
+                getattr(settings, "NFSE_NACIONAL_V102_XML_VERSION", "1.02") or "1.02"
             ).strip()
             if layout_version == "1.02"
             else "1.01"
