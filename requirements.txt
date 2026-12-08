@@ -8,6 +8,7 @@ requests==2.34.2
 cryptography==50.0.1
 signxml==5.0.1
 celery==5.6.3
+packaging==26.4
 redis==8.1.0
 gunicorn==26.2.0
 whitenoise==6.12.0

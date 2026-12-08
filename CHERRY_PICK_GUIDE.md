@@ -18,14 +18,21 @@ This guide establishes the branch management and release workflow for the `notas
 
 ---
 
-## 2. Permanent / Known File Divergences
+## 2. Dual-Layout Architecture & Former Divergences
 
-The following files on `dev` contain Sefin Nacional RTC 1.6.0 schema compliance and must **NOT** be blindly merged into `master` until Sefin Nacional RTC is formally promoted in Production:
+Historically, `dev` diverged from `master` to develop Sefin Nacional RTC / NT009 changes while production remained on layout `v1.01` (`NT004` / `20260209`).
 
-1. `core/nfse/nacional/schemas/v1_01/tipos_complexos_v1_01.py` (RTC 1.6.0 DPS complex types)
-2. `core/nfse/nacional/provider.py` (RTC 1.6.0 provider payload structures)
-3. `core/tests/test_cbs_ibs.py` (RTC 1.6.0 CBS/IBS unit tests)
-4. `core/nfse/nacional/xsd/esquemas-nfse-rtc-v1-01-20260727/` (Offline reference XSD schemas for RTC)
+**`master` now supports both Sefin Nacional layouts simultaneously** via environment configuration in `config/settings.py` and `core/nfse/nacional/provider.py`, eliminating the permanent branch divergence:
+
+- **Layout packages & XSD references**:
+  - `v1.01` (`core/nfse/nacional/schemas/v1_01/` + `core/nfse/nacional/xsd/nfse-esquemas_xsd-v1-01-20260209/`) — NT004 production baseline.
+  - `v1.02` (`core/nfse/nacional/schemas/v1_02/` + `core/nfse/nacional/xsd/esquemas-xsd-producao-restrita-20261124/`) — NT009 Releases 1–3 (`finNFSe` and `indDest` under `infDPS`, `comExt/vFatura`, `trib/CST` & `cClassTrib` without `gIBSCBS`, Rule `E0859` omitting `cIndOp` for `CST=410`).
+- **Environment variables** (`config/settings.py`):
+  - `NFSE_NACIONAL_LAYOUT_VERSION`: defaults to `"1.01"` when `ENVIRONMENT=prod` and `"1.02"` when `ENVIRONMENT=dev`.
+  - `NFSE_NACIONAL_V102_XML_VERSION`: defaults to `"1.01"` (the XML `versao` attribute used by `v1.02` while `TVerNFSe` in the `20261124` XSD still restricts `versao` to `1.00|1.01`; set to `"1.02"` once final `v1.02` XSDs permit it).
+  - `NFSE_NACIONAL_PROD_V102_URL` and `NFSE_NACIONAL_ADN_PROD_V102_URL`: optional production endpoint overrides used when `debug_mode=False` and `NFSE_NACIONAL_LAYOUT_VERSION="1.02"` (falling back to `NFSE_NACIONAL_PROD_URL` / `NFSE_NACIONAL_ADN_PROD_URL` with a warning if unset).
+
+When `NFSE_NACIONAL_LAYOUT_VERSION="1.01"` (the production default), `master` produces identical `v1.01` XML payloads and targets the existing production endpoints. Flipping production to `v1.02` is strictly an `.env` change once the new endpoints are verified.
 
 ---
 
@@ -95,5 +102,5 @@ git checkout dev
 2. **Never Run Tests on Production**:
    - Tests must strictly run inside development containers (`make dev-test`).
 
-3. **Preserve Divergent Files**:
-   - Never run `git merge dev` into `master` without filtering out or resolving the RTC 1.6.0 divergences. Always prefer cherry-picking targeted commits.
+3. **Never Run Untested Layout Switches Directly in Production**:
+   - Validate any `NFSE_NACIONAL_LAYOUT_VERSION` or `NFSE_NACIONAL_V102_XML_VERSION` change in Dev (`make dev-test`) and Homologação (`debug_mode=True`) before updating `.env` in production.

@@ -30,35 +30,8 @@ from core.nfse.base import (
 )
 from core.nfse.cert import _temp_cert_file
 
-from .schemas.v1_01.dps_v1_01 import Dps
-from .schemas.v1_01.tipos_complexos_v1_01 import (
-    TccomExterior,
-    Tccserv,
-    TcenderExt,
-    Tcendereco,
-    TcinfDps,
-    TcinfoPessoa,
-    TcinfoPrestador,
-    TcinfoTributacao,
-    TcinfoValores,
-    TclocPrest,
-    TcregTrib,
-    Tcserv,
-    TctribMunicipal,
-    TctribTotal,
-    TcvservPrest,
-    TcrtcinfoIbscbs,
-    TcrtcinfoValoresIbscbs,
-    TcrtcinfoTributosIbscbs,
-    TcrtcinfoTributosSitClas,
-)
-from .schemas.v1_01.tipos_simples_v1_01 import (
-    TstipoIndTotTrib,
-    TscodNaoNif,
-    TsrtcfinNfse,
-    TsrtcindFinal,
-    TsrtcindDest,
-)
+from .schemas import v1_01 as schemas_v1_01
+from .schemas import v1_02 as schemas_v1_02
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +70,18 @@ def _decompress_gzip_b64(b64_str: str) -> Optional[str]:
     except Exception as ex:
         logger.warning("Error decompressing base64 gzip XML: %s", ex)
         return None
+
+
+def _extract_nf_number_from_chave(chave_acesso: Optional[str]) -> str:
+    """Extracts the 13-digit nNFSe (positions 23..35) from a 50-char national NFS-e key.
+
+    Supports both legacy keys (9-digit random code) and NT009 v1.02 item 2.17 keys
+    (5-digit DPS series + 4-char alphanumeric random code at positions 40..48).
+    """
+    chave = (chave_acesso or "").strip()
+    if len(chave) == 50 and chave[23:36].isdigit():
+        return chave[23:36].lstrip("0")
+    return ""
 
 
 def _parse_decompressed_nfse_xml(decompressed_xml: str) -> dict:
@@ -198,20 +183,21 @@ def _parse_decompressed_nfse_xml(decompressed_xml: str) -> dict:
     if dps_ser_match:
         data["dps_series"] = dps_ser_match.group(1)
 
-    ibscbs_match = re.search(r"<IBSCBS>(.*?)</IBSCBS>", decompressed_xml, re.DOTALL)
-    if ibscbs_match:
-        ibscbs_xml = ibscbs_match.group(1)
-        c_ind_op = re.search(r"<cIndOp>([^<]+)</cIndOp>", ibscbs_xml)
-        if c_ind_op:
-            data["c_ind_op_ibs_cbs"] = c_ind_op.group(1).strip()
+    for ibscbs_xml in re.findall(r"<IBSCBS>(.*?)</IBSCBS>", decompressed_xml, re.DOTALL):
+        if not data["c_ind_op_ibs_cbs"]:
+            c_ind_op = re.search(r"<cIndOp>([^<]+)</cIndOp>", ibscbs_xml)
+            if c_ind_op:
+                data["c_ind_op_ibs_cbs"] = c_ind_op.group(1).strip()
 
-        cst_ibs = re.search(r"<CST>([^<]+)</CST>", ibscbs_xml)
-        if cst_ibs:
-            data["cst_ibs_cbs"] = cst_ibs.group(1).strip()
+        if not data["cst_ibs_cbs"]:
+            cst_ibs = re.search(r"<CST>([^<]+)</CST>", ibscbs_xml)
+            if cst_ibs:
+                data["cst_ibs_cbs"] = cst_ibs.group(1).strip()
 
-        c_class_trib = re.search(r"<cClassTrib>([^<]+)</cClassTrib>", ibscbs_xml)
-        if c_class_trib:
-            data["c_class_trib_ibs_cbs"] = c_class_trib.group(1).strip()
+        if not data["c_class_trib_ibs_cbs"]:
+            c_class_trib = re.search(r"<cClassTrib>([^<]+)</cClassTrib>", ibscbs_xml)
+            if c_class_trib:
+                data["c_class_trib_ibs_cbs"] = c_class_trib.group(1).strip()
 
     return data
 
@@ -296,6 +282,19 @@ def _parse_decompressed_evento_xml(
 
 
 class NacionalProvider(NFSeProvider):
+    def _get_layout_version(self) -> str:
+        raw = getattr(settings, "NFSE_NACIONAL_LAYOUT_VERSION", "1.01")
+        version = str(raw if raw is not None else "1.01").strip() or "1.01"
+        if version not in ("1.01", "1.02"):
+            raise ValueError(
+                f"Unsupported NFSE_NACIONAL_LAYOUT_VERSION: '{version}'. Expected '1.01' or '1.02'."
+            )
+        return version
+
+    def _get_schemas(self, layout_version: Optional[str] = None):
+        version = layout_version or self._get_layout_version()
+        return schemas_v1_02 if version == "1.02" else schemas_v1_01
+
     def _get_urls(self, debug_mode: bool) -> Tuple[str, str]:
         if debug_mode:
             base_url = getattr(
@@ -309,11 +308,28 @@ class NacionalProvider(NFSeProvider):
                 "https://adn.producaorestrita.nfse.gov.br/danfse",
             )
         else:
-            base_url = getattr(
-                settings,
-                "NFSE_NACIONAL_PROD_URL",
-                "https://sefin.nfse.gov.br/SefinNacional",
+            default_prod_url = (
+                getattr(
+                    settings,
+                    "NFSE_NACIONAL_PROD_URL",
+                    "https://sefin.nfse.gov.br/SefinNacional",
+                )
+                or "https://sefin.nfse.gov.br/SefinNacional"
             )
+            if self._get_layout_version() == "1.02":
+                v102_url = (
+                    getattr(settings, "NFSE_NACIONAL_PROD_V102_URL", "") or ""
+                ).strip()
+                if v102_url:
+                    base_url = v102_url
+                else:
+                    logger.warning(
+                        "NFSE_NACIONAL_LAYOUT_VERSION='1.02' em produção sem NFSE_NACIONAL_PROD_V102_URL definido; usando NFSE_NACIONAL_PROD_URL (%s).",
+                        default_prod_url,
+                    )
+                    base_url = default_prod_url
+            else:
+                base_url = default_prod_url
             danfse_url = getattr(
                 settings,
                 "NFSE_NACIONAL_DANFSE_PROD_URL",
@@ -328,11 +344,25 @@ class NacionalProvider(NFSeProvider):
                 "NFSE_NACIONAL_ADN_DEBUG_URL",
                 "https://adn.producaorestrita.nfse.gov.br/contribuintes",
             ).rstrip("/")
-        return getattr(
-            settings,
-            "NFSE_NACIONAL_ADN_PROD_URL",
-            "https://adn.nfse.gov.br/contribuintes",
-        ).rstrip("/")
+        default_prod_url = (
+            getattr(
+                settings,
+                "NFSE_NACIONAL_ADN_PROD_URL",
+                "https://adn.nfse.gov.br/contribuintes",
+            )
+            or "https://adn.nfse.gov.br/contribuintes"
+        )
+        if self._get_layout_version() == "1.02":
+            v102_url = (
+                getattr(settings, "NFSE_NACIONAL_ADN_PROD_V102_URL", "") or ""
+            ).strip()
+            if v102_url:
+                return v102_url.rstrip("/")
+            logger.warning(
+                "NFSE_NACIONAL_LAYOUT_VERSION='1.02' em produção sem NFSE_NACIONAL_ADN_PROD_V102_URL definido; usando NFSE_NACIONAL_ADN_PROD_URL (%s).",
+                default_prod_url,
+            )
+        return default_prod_url.rstrip("/")
 
     def _get_cnc_url(self, debug_mode: bool) -> str:
         if debug_mode:
@@ -533,9 +563,12 @@ class NacionalProvider(NFSeProvider):
         numero_dps: int,
         serie_dps: str,
         im_prestador: Optional[str] = None,
-    ) -> Tuple[Dps, str, str]:
+    ) -> Tuple[Union[schemas_v1_01.Dps, schemas_v1_02.Dps], str, str]:
         """Builds Dps dataclass and returns (dps_obj, signed_xml, id_dps)."""
         from core.services import _prepare_nf_data
+
+        layout_version = self._get_layout_version()
+        schemas = self._get_schemas(layout_version)
 
         amount_brl, description, effective_rate_pct = _prepare_nf_data(invoice)
         service_desc = description.replace("\r", "").strip()[:2000]
@@ -605,9 +638,9 @@ class NacionalProvider(NFSeProvider):
 
         approx_rate_pct = get_approx_tax_rate_pct(invoice)
         if approx_rate_pct > Decimal("0.00"):
-            tot_trib = TctribTotal(p_tot_trib_sn=f"{approx_rate_pct:.2f}")
+            tot_trib = schemas.TctribTotal(p_tot_trib_sn=f"{approx_rate_pct:.2f}")
         else:
-            tot_trib = TctribTotal(ind_tot_trib=TstipoIndTotTrib.VALUE_0)
+            tot_trib = schemas.TctribTotal(ind_tot_trib=schemas.TstipoIndTotTrib.VALUE_0)
 
         # TODO: Support domestic client invoicing (endNac, cLocPrestacao, trib_issqn=1)
         # Foreign Client (Export of Services)
@@ -621,13 +654,13 @@ class NacionalProvider(NFSeProvider):
             if getattr(client_obj, "nif", None) and client_obj.nif.strip()
             else None
         )
-        toma = TcinfoPessoa(
+        toma = schemas.TcinfoPessoa(
             nif=client_nif,
-            c_nao_nif=None if client_nif else TscodNaoNif.VALUE_2,  # 2 = Não exigência do NIF
+            c_nao_nif=None if client_nif else schemas.TscodNaoNif.VALUE_2,  # 2 = Não exigência do NIF
             x_nome=client_obj.name[:150],
             email=toma_email,
-            end=Tcendereco(
-                end_ext=TcenderExt(
+            end=schemas.Tcendereco(
+                end_ext=schemas.TcenderExt(
                     c_pais=country_code,
                     c_end_post=postal_code,
                     x_cidade=city_name,
@@ -654,29 +687,88 @@ class NacionalProvider(NFSeProvider):
                 prest_phone = phone_digits
 
         ibscbs = None
-        if getattr(company, "enable_cbs_ibs", False):
-            cst = (str(getattr(invoice, "cst_ibs_cbs", "") or "").strip() or "410")[:3]
-            c_class_trib = (str(getattr(invoice, "c_class_trib_ibs_cbs", "") or "").strip() or "410004")[:6]
-            c_ind_op = (str(getattr(invoice, "c_ind_op_ibs_cbs", "") or "").strip() or "100301")[:6]
-
-            ibscbs = TcrtcinfoIbscbs(
-                fin_nfse=TsrtcfinNfse.VALUE_0,  # 0 = Regular
-                ind_final=TsrtcindFinal.VALUE_0,  # 0 = Não
-                c_ind_op=c_ind_op,
-                ind_dest=TsrtcindDest.VALUE_0,  # 0 = Próprio tomador
-                valores=TcrtcinfoValoresIbscbs(
-                    trib=TcrtcinfoTributosIbscbs(
-                        g_ibscbs=TcrtcinfoTributosSitClas(
+        if layout_version == "1.02":
+            dps_versao = (
+                getattr(settings, "NFSE_NACIONAL_V102_XML_VERSION", "1.01") or "1.01"
+            ).strip()
+            if getattr(company, "enable_cbs_ibs", False):
+                cst = (str(getattr(invoice, "cst_ibs_cbs", "") or "").strip() or "410")[:3]
+                c_class_trib = (
+                    str(getattr(invoice, "c_class_trib_ibs_cbs", "") or "").strip()
+                    or "410004"
+                )[:6]
+                c_ind_op = str(getattr(invoice, "c_ind_op_ibs_cbs", "") or "").strip()[:6]
+                # Rule E0859: cIndOp is NOT allowed when there is no IBS/CBS taxation (ind_gIBSCBS = 0).
+                c_ind_op_val = (
+                    c_ind_op
+                    if (c_ind_op and cst != "410" and not c_class_trib.startswith("410"))
+                    else None
+                )
+                ibscbs = schemas.TcrtcinfoIbscbs(
+                    ind_final=None,
+                    c_ind_op=c_ind_op_val,
+                    valores=schemas.TcrtcinfoValoresIbscbs(
+                        trib=schemas.TcrtcinfoTribIbscbs(
                             cst=cst,
                             c_class_trib=c_class_trib,
                         )
-                    )
-                ),
+                    ),
+                )
+            com_ext = schemas.TccomExterior(
+                md_prestacao="1",  # 1 = Transfronteiriço
+                vinc_prest="0",  # 0 = Sem Vínculo societário
+                tp_moeda=tp_moeda,
+                v_fatura=f"{total_foreign:.2f}",
+                mec_afcomex_p="01",  # 01 = Nenhum
+                mec_afcomex_t="01",  # 01 = Nenhum
+                mov_temp_bens="1",  # 1 = Não vinculado a movimentação física
+                mdic="0",  # 0 = Não compartilhar com MDIC
             )
+            inf_dps_extra_kwargs = {
+                "fin_nfse": schemas.TsrtcfinNfse.VALUE_0,  # 0 = Regular
+                "ind_dest": schemas.TsrtcindDest.VALUE_0,  # 0 = Próprio tomador
+            }
+        else:
+            dps_versao = "1.01"
+            if getattr(company, "enable_cbs_ibs", False):
+                cst = (str(getattr(invoice, "cst_ibs_cbs", "") or "").strip() or "410")[:3]
+                c_class_trib = (
+                    str(getattr(invoice, "c_class_trib_ibs_cbs", "") or "").strip()
+                    or "410004"
+                )[:6]
+                c_ind_op = (
+                    str(getattr(invoice, "c_ind_op_ibs_cbs", "") or "").strip()
+                    or "100301"
+                )[:6]
+                ibscbs = schemas.TcrtcinfoIbscbs(
+                    fin_nfse=schemas.TsrtcfinNfse.VALUE_0,  # 0 = Regular
+                    ind_final=schemas.TsrtcindFinal.VALUE_0,  # 0 = Não
+                    c_ind_op=c_ind_op,
+                    ind_dest=schemas.TsrtcindDest.VALUE_0,  # 0 = Próprio tomador
+                    valores=schemas.TcrtcinfoValoresIbscbs(
+                        trib=schemas.TcrtcinfoTributosIbscbs(
+                            g_ibscbs=schemas.TcrtcinfoTributosSitClas(
+                                cst=cst,
+                                c_class_trib=c_class_trib,
+                            )
+                        )
+                    ),
+                )
+            com_ext = schemas.TccomExterior(
+                md_prestacao="1",  # 1 = Transfronteiriço
+                vinc_prest="0",  # 0 = Sem Vínculo societário
+                tp_moeda=tp_moeda,
+                v_serv_moeda=f"{total_foreign:.2f}",
+                mec_afcomex_p="01",  # 01 = Nenhum
+                mec_afcomex_t="01",  # 01 = Nenhum
+                mov_temp_bens="1",  # 1 = Não vinculado a movimentação física
+                mdic="0",  # 0 = Não compartilhar com MDIC
+            )
+            inf_dps_extra_kwargs = {}
 
-        dps = Dps(
-            versao="1.01",
-            inf_dps=TcinfDps(
+        dps = schemas.Dps(
+            versao=dps_versao,
+            inf_dps=schemas.TcinfDps(
                 id=id_dps,
                 tp_amb=tp_amb,
                 dh_emi=dh_emi,
@@ -686,42 +778,33 @@ class NacionalProvider(NFSeProvider):
                 d_compet=d_compet,
                 tp_emit="1",  # 1 = Prestador emitindo
                 c_loc_emi=cod_mun,
-                prest=TcinfoPrestador(
+                prest=schemas.TcinfoPrestador(
                     cnpj=cnpj_prestador,
                     email=prest_email,
                     fone=prest_phone,
                     im=im_prestador,  # IM is populated when complementary records exist in CNC; omitted when absent to prevent E0120
                     x_nome=None,  # E0121: O nome ou razão social do prestador não deve ser informado quando tpEmit=1 (o próprio prestador)
-                    reg_trib=TcregTrib(
+                    reg_trib=schemas.TcregTrib(
                         op_simp_nac="3",  # 3 = Optante - ME/EPP (Simples Nacional)
                         reg_ap_trib_sn="1",  # 1 = Apuração SN
                         reg_esp_trib="0",  # 0 = Nenhum
                     ),
                 ),
                 toma=toma,
-                serv=Tcserv(
-                    loc_prest=TclocPrest(c_loc_prestacao=cod_mun),
-                    c_serv=Tccserv(
+                serv=schemas.Tcserv(
+                    loc_prest=schemas.TclocPrest(c_loc_prestacao=cod_mun),
+                    c_serv=schemas.Tccserv(
                         c_trib_nac=c_trib_nac,
                         c_trib_mun=c_trib_mun_val,
                         c_nbs=c_nbs,
                         x_desc_serv=service_desc,
                     ),
-                    com_ext=TccomExterior(
-                        md_prestacao="1",  # 1 = Transfronteiriço
-                        vinc_prest="0",  # 0 = Sem Vínculo societário
-                        tp_moeda=tp_moeda,
-                        v_serv_moeda=f"{total_foreign:.2f}",
-                        mec_afcomex_p="01",  # 01 = Nenhum
-                        mec_afcomex_t="01",  # 01 = Nenhum
-                        mov_temp_bens="1",  # 1 = Não vinculado a movimentação física
-                        mdic="0",  # 0 = Não compartilhar com MDIC
-                    ),
+                    com_ext=com_ext,
                 ),
-                valores=TcinfoValores(
-                    v_serv_prest=TcvservPrest(v_serv=f"{amount_brl:.2f}"),
-                    trib=TcinfoTributacao(
-                        trib_mun=TctribMunicipal(
+                valores=schemas.TcinfoValores(
+                    v_serv_prest=schemas.TcvservPrest(v_serv=f"{amount_brl:.2f}"),
+                    trib=schemas.TcinfoTributacao(
+                        trib_mun=schemas.TctribMunicipal(
                             trib_issqn="3",  # 3 = Exportação de serviço
                             c_pais_result=country_code,
                             tp_ret_issqn="1",  # 1 = Não Retido
@@ -730,6 +813,7 @@ class NacionalProvider(NFSeProvider):
                     ),
                 ),
                 ibscbs=ibscbs,
+                **inf_dps_extra_kwargs,
             ),
         )
 
@@ -873,6 +957,7 @@ class NacionalProvider(NFSeProvider):
                 )
                 decompressed_xml = ""
                 numero_nf = ""
+                parsed = _parse_decompressed_nfse_xml("")
                 if nfse_resp.status_code == 200:
                     nfse_data = nfse_resp.json()
                     nfse_b64 = nfse_data.get("nfseXmlGZipB64")
@@ -880,7 +965,7 @@ class NacionalProvider(NFSeProvider):
                     parsed = _parse_decompressed_nfse_xml(decompressed_xml)
                     numero_nf = parsed["numero_nf"]
                 if not numero_nf:
-                    numero_nf = chave_acesso[-15:].lstrip("0")
+                    numero_nf = _extract_nf_number_from_chave(chave_acesso)
 
                 return EmitResult(
                     sucesso=True,
@@ -1085,17 +1170,21 @@ class NacionalProvider(NFSeProvider):
                         result.c_ind_op_ibs_cbs = parsed.get("c_ind_op_ibs_cbs", "")
 
                     if company.enable_cbs_ibs:
+                        layout_version = self._get_layout_version()
                         if not result.cst_ibs_cbs:
                             result.cst_ibs_cbs = (str(getattr(invoice, "cst_ibs_cbs", "") or "").strip() or "410")[:3]
                         if not result.c_class_trib_ibs_cbs:
                             result.c_class_trib_ibs_cbs = (str(getattr(invoice, "c_class_trib_ibs_cbs", "") or "").strip() or "410004")[:6]
                         if not result.c_ind_op_ibs_cbs:
-                            result.c_ind_op_ibs_cbs = (str(getattr(invoice, "c_ind_op_ibs_cbs", "") or "").strip() or "100301")[:6]
+                            if layout_version == "1.01":
+                                result.c_ind_op_ibs_cbs = (str(getattr(invoice, "c_ind_op_ibs_cbs", "") or "").strip() or "100301")[:6]
+                            elif result.cst_ibs_cbs != "410" and not result.c_class_trib_ibs_cbs.startswith("410"):
+                                result.c_ind_op_ibs_cbs = str(getattr(invoice, "c_ind_op_ibs_cbs", "") or "").strip()[:6]
 
                     if not result.numero_nf:
-                        # Fallback to document number or part of chave de acesso
-                        result.numero_nf = result.chave_acesso_nacional[-15:].lstrip(
-                            "0"
+                        # Fallback to nNFSe extracted from chave de acesso or DPS number
+                        result.numero_nf = _extract_nf_number_from_chave(
+                            result.chave_acesso_nacional
                         ) or str(numero_dps)
 
                     return result
@@ -1212,19 +1301,20 @@ class NacionalProvider(NFSeProvider):
         cnpj_prestador = company.cnpj_clean
 
         # Build PedRegEvento for cancelation (E101101)
-        from core.nfse.nacional.schemas.v1_01.ped_reg_evento_v1_01 import PedRegEvento
-        from core.nfse.nacional.schemas.v1_01.tipos_eventos_v1_01 import (
-            TcinfPedReg,
-            Te101101,
-            Te101101XDesc,
-        )
-        from core.nfse.nacional.schemas.v1_01.tipos_simples_v1_01 import (
-            TstipoAmbiente,
-            TscodJustCanc,
+        layout_version = self._get_layout_version()
+        schemas = self._get_schemas(layout_version)
+        event_versao = (
+            (
+                getattr(settings, "NFSE_NACIONAL_V102_XML_VERSION", "1.01") or "1.01"
+            ).strip()
+            if layout_version == "1.02"
+            else "1.01"
         )
 
         tp_amb = (
-            TstipoAmbiente.VALUE_2 if company.debug_mode else TstipoAmbiente.VALUE_1
+            schemas.TstipoAmbiente.VALUE_2
+            if company.debug_mode
+            else schemas.TstipoAmbiente.VALUE_1
         )
         issue_tz = datetime.timezone(datetime.timedelta(hours=-3))
         dh_evento = datetime.datetime.now(issue_tz).strftime("%Y-%m-%dT%H:%M:%S-03:00")
@@ -1232,18 +1322,18 @@ class NacionalProvider(NFSeProvider):
         # Id: PRE + 50 digitos da chave + 6 digitos do tipo evento
         id_evento = f"PRE{chave_acesso}101101"
 
-        ped_reg = PedRegEvento(
-            versao="1.01",
-            inf_ped_reg=TcinfPedReg(
+        ped_reg = schemas.PedRegEvento(
+            versao=event_versao,
+            inf_ped_reg=schemas.TcinfPedReg(
                 id=id_evento,
                 tp_amb=tp_amb,
                 ver_aplic="1.0.0",
                 dh_evento=dh_evento,
                 cnpjautor=cnpj_prestador,
                 ch_nfse=chave_acesso,
-                e101101=Te101101(
-                    x_desc=Te101101XDesc.CANCELAMENTO_DE_NFS_E,
-                    c_motivo=TscodJustCanc.VALUE_1,  # 1 - Erro na Emissão
+                e101101=schemas.Te101101(
+                    x_desc=schemas.Te101101XDesc.CANCELAMENTO_DE_NFS_E,
+                    c_motivo=schemas.TscodJustCanc.VALUE_1,  # 1 - Erro na Emissão
                     x_motivo="Cancelamento solicitado pelo prestador por erro na emissao",
                 ),
             ),
@@ -1473,7 +1563,9 @@ class NacionalProvider(NFSeProvider):
                 decompressed_xml = _decompress_gzip_b64(nfse_b64)
                 if decompressed_xml:
                     parsed = _parse_decompressed_nfse_xml(decompressed_xml)
-                    numero_nf = parsed["numero_nf"] or chave_acesso[-15:].lstrip("0")
+                    numero_nf = parsed["numero_nf"] or _extract_nf_number_from_chave(
+                        chave_acesso
+                    )
 
                     events = self.consultar_eventos_nfse(chave_acesso)
                     is_canceled = any(ev.get("is_cancellation") for ev in events)

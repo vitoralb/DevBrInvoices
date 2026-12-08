@@ -271,6 +271,31 @@ MAILERS = {
 }
 
 # NFE (Nota Fiscal Eletrônica) Configuration
+NFSE_NACIONAL_LAYOUT_VERSION = (
+    os.environ.get("NFSE_NACIONAL_LAYOUT_VERSION", "").strip()
+    or ("1.02" if ENVIRONMENT == "dev" else "1.01")
+)
+NFSE_NACIONAL_V102_XML_VERSION = (
+    os.environ.get("NFSE_NACIONAL_V102_XML_VERSION", "1.01").strip() or "1.01"
+)
+NFSE_NACIONAL_PROD_URL = os.environ.get(
+    "NFSE_NACIONAL_PROD_URL", "https://sefin.nfse.gov.br/SefinNacional"
+)
+NFSE_NACIONAL_PROD_V102_URL = os.environ.get("NFSE_NACIONAL_PROD_V102_URL", "")
+NFSE_NACIONAL_DEBUG_URL = os.environ.get(
+    "NFSE_NACIONAL_DEBUG_URL",
+    "https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional",
+)
+NFSE_NACIONAL_ADN_PROD_URL = os.environ.get(
+    "NFSE_NACIONAL_ADN_PROD_URL", "https://adn.nfse.gov.br/contribuintes"
+)
+NFSE_NACIONAL_ADN_PROD_V102_URL = os.environ.get(
+    "NFSE_NACIONAL_ADN_PROD_V102_URL", ""
+)
+NFSE_NACIONAL_ADN_DEBUG_URL = os.environ.get(
+    "NFSE_NACIONAL_ADN_DEBUG_URL",
+    "https://adn.producaorestrita.nfse.gov.br/contribuintes",
+)
 
 # Feature Flag: When to start accumulating CPP in Fator R calculations (YYYY-MM-DD)
 CPP_ACCUMULATION_START_DATE = os.environ.get("CPP_ACCUMULATION_START_DATE", None)

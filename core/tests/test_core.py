@@ -3088,7 +3088,7 @@ class CompanySettingsAutoEmitNfseTests(TestCase):
             email="test@test.com",
             address_line1="Main St",
             address_city_ibge="3550308",
-            nfse_provider="PAULISTANA",
+            nfse_provider="NACIONAL",
             next_document_number=1,
             document_series="1",
             auto_finalize_invoices=False,
@@ -3141,7 +3141,7 @@ class CompanySettingsPhoneNumberTests(TestCase):
             phone_number="+55 11 98765-4321",
             address_line1="Main St",
             address_city_ibge="3550308",
-            nfse_provider="PAULISTANA",
+            nfse_provider="NACIONAL",
             next_document_number=1,
             document_series="1",
         )

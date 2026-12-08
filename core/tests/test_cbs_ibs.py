@@ -10,7 +10,7 @@ from cryptography import x509
 from cryptography.x509.oid import NameOID
 
 from django.conf import settings
-from django.test import TestCase, Client as HttpClient
+from django.test import TestCase, Client as HttpClient, override_settings
 from django.urls import reverse
 from django.contrib.auth.models import User
 
@@ -29,7 +29,11 @@ from core.forms import (
     InvoiceTemplateForm,
 )
 from core.nfse.base import EmitResult
-from core.nfse.nacional.provider import NacionalProvider, _parse_decompressed_nfse_xml
+from core.nfse.nacional.provider import (
+    NacionalProvider,
+    _extract_nf_number_from_chave,
+    _parse_decompressed_nfse_xml,
+)
 from core.services.nfse_services import enviar_nfe_para_prefeitura, import_nfses
 
 
@@ -263,7 +267,7 @@ class CbsIbsModelAndTemplateTests(TestCase):
         self.assertIn("CST do IBS/CBS deve ter no máximo 3 caracteres", resp.content.decode("utf-8"))
 
 
-class CbsIbsDpsGenerationAndXsdTests(TestCase):
+class _BaseCbsIbsDpsTests(TestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -336,10 +340,17 @@ class CbsIbsDpsGenerationAndXsdTests(TestCase):
             invoice=self.invoice,
             description="Consulting Services",
             quantity=1,
-            unit_price_foreign=Decimal("100.00"),
+            unit_price_foreign=Decimal("500.00"),
         )
         self.invoice.status = "FINALIZED"
         self.invoice.save()
+
+
+@override_settings(NFSE_NACIONAL_LAYOUT_VERSION="1.01")
+class CbsIbsDpsGenerationAndXsdTests(_BaseCbsIbsDpsTests):
+    def setUp(self):
+        super().setUp()
+        self.invoice.items.all().update(unit_price_foreign=Decimal("100.00"))
 
     def test_dps_xml_omits_ibscbs_when_toggle_is_disabled(self):
         self.company.enable_cbs_ibs = False
@@ -744,3 +755,459 @@ class CbsIbsFormsValidationTests(TestCase):
         self.assertEqual(form.cleaned_data["cst_ibs_cbs"], "410")
         self.assertEqual(form.cleaned_data["c_class_trib_ibs_cbs"], "410004")
         self.assertEqual(form.cleaned_data["c_ind_op_ibs_cbs"], "100301")
+
+
+@override_settings(NFSE_NACIONAL_LAYOUT_VERSION="1.02")
+class CbsIbsDpsV102AndRelease3Tests(_BaseCbsIbsDpsTests):
+    def _validate_xsd(self, xml_str: str, *xsd_rel_parts: str):
+        xsd_path = os.path.join(str(settings.BASE_DIR), *xsd_rel_parts)
+        self.assertTrue(os.path.exists(xsd_path), f"XSD schema file not found at {xsd_path}")
+        xmlschema = etree.XMLSchema(etree.parse(xsd_path))
+        doc = etree.fromstring(xml_str.encode("utf-8"))
+        is_valid = xmlschema.validate(doc)
+        error_messages = [f"{err.message} (line {err.line})" for err in xmlschema.error_log]
+        self.assertTrue(is_valid, f"XSD validation failed: {error_messages}")
+
+    def _validate_v102_dps_xsd(self, signed_xml: str):
+        self._validate_xsd(
+            signed_xml,
+            "core",
+            "nfse",
+            "nacional",
+            "xsd",
+            "esquemas-xsd-producao-restrita-20261124",
+            "DPS_v1.01.xsd",
+        )
+
+    def test_v102_dps_without_ibscbs_has_inf_dps_fields_vfatura_and_validates_xsd(self):
+        self.company.enable_cbs_ibs = False
+        self.company.save()
+
+        provider = NacionalProvider()
+        _, signed_xml, _ = provider._build_and_sign_dps(
+            self.invoice, self.company, 1, "4242"
+        )
+
+        self.assertNotIn("<IBSCBS>", signed_xml)
+        self.assertIn("<finNFSe>0</finNFSe>", signed_xml)
+        self.assertIn("<indDest>0</indDest>", signed_xml)
+        self.assertIn("<vFatura>500.00</vFatura>", signed_xml)
+        self.assertNotIn("<vServMoeda>", signed_xml)
+        self.assertNotIn("<nFatura>", signed_xml)
+        self.assertNotIn("<nContCambio>", signed_xml)
+        self._validate_v102_dps_xsd(signed_xml)
+
+    def test_v102_dps_with_export_cst_410_omits_cindop_and_validates_xsd(self):
+        self.company.enable_cbs_ibs = True
+        self.company.save()
+
+        provider = NacionalProvider()
+        _, signed_xml, _ = provider._build_and_sign_dps(
+            self.invoice, self.company, 2, "4242"
+        )
+
+        root = etree.fromstring(signed_xml.encode("utf-8"))
+        ns = {"n": "http://www.sped.fazenda.gov.br/nfse"}
+
+        self.assertEqual(root.xpath("string(.//n:infDPS/n:finNFSe)", namespaces=ns), "0")
+        self.assertEqual(root.xpath("string(.//n:infDPS/n:indDest)", namespaces=ns), "0")
+        self.assertEqual(root.xpath("string(.//n:infDPS/n:IBSCBS/n:indDest)", namespaces=ns), "")
+        self.assertEqual(root.xpath("string(.//n:infDPS/n:IBSCBS/n:valores/n:trib/n:CST)", namespaces=ns), "410")
+        self.assertEqual(root.xpath("string(.//n:infDPS/n:IBSCBS/n:valores/n:trib/n:cClassTrib)", namespaces=ns), "410004")
+        self.assertNotIn("<gIBSCBS>", signed_xml)
+        self.assertNotIn("<cIndOp>", signed_xml)
+        self.assertIn("<vFatura>500.00</vFatura>", signed_xml)
+        self.assertNotIn("<vServMoeda>", signed_xml)
+        self._validate_v102_dps_xsd(signed_xml)
+
+    def test_v102_dps_with_taxable_cst_000_includes_cindop_and_validates_xsd(self):
+        self.company.enable_cbs_ibs = True
+        self.company.save()
+
+        self.invoice.cst_ibs_cbs = "000"
+        self.invoice.c_class_trib_ibs_cbs = "000001"
+        self.invoice.c_ind_op_ibs_cbs = "100301"
+        self.invoice.save()
+
+        provider = NacionalProvider()
+        _, signed_xml, _ = provider._build_and_sign_dps(
+            self.invoice, self.company, 3, "4242"
+        )
+
+        self.assertIn("<CST>000</CST>", signed_xml)
+        self.assertIn("<cClassTrib>000001</cClassTrib>", signed_xml)
+        self.assertIn("<cIndOp>100301</cIndOp>", signed_xml)
+        self._validate_v102_dps_xsd(signed_xml)
+
+    def test_v102_dps_empty_and_whitespace_fallback_defaults_to_410_without_cindop(self):
+        self.company.enable_cbs_ibs = True
+        self.company.save()
+
+        for val in ("", "   "):
+            self.invoice.cst_ibs_cbs = val
+            self.invoice.c_class_trib_ibs_cbs = val
+            self.invoice.c_ind_op_ibs_cbs = val
+            self.invoice.save()
+
+            provider = NacionalProvider()
+            _, signed_xml, _ = provider._build_and_sign_dps(
+                self.invoice, self.company, 4, "4242"
+            )
+            self.assertIn("<IBSCBS>", signed_xml)
+            self.assertIn("<CST>410</CST>", signed_xml)
+            self.assertIn("<cClassTrib>410004</cClassTrib>", signed_xml)
+            self.assertNotIn("<cIndOp>", signed_xml)
+            self.assertNotIn("<CST></CST>", signed_xml)
+
+    def test_release3_alphanumeric_chave_extraction_and_provider_filtering(self):
+        chave_alphanum = "355030822123456780001950000000001234261204242A9K27"
+        self.assertEqual(len(chave_alphanum), 50)
+        self.assertEqual(_extract_nf_number_from_chave(chave_alphanum), "1234")
+        self.assertEqual(_extract_nf_number_from_chave(""), "")
+        self.assertEqual(_extract_nf_number_from_chave("SHORT_KEY"), "")
+        self.assertEqual(
+            _extract_nf_number_from_chave("35503082212345678000195000000000ABC4261204242A9K27"),
+            "",
+        )
+
+        nf = NotaFiscal.objects.create(
+            invoice=self.invoice,
+            nf_number="1234",
+            chave_acesso_nacional=chave_alphanum,
+            amount_brl=Decimal("2500.00"),
+            issue_date=date.today(),
+        )
+        self.assertEqual(nf.provider_type, "NACIONAL")
+
+        user = User.objects.create_user(username="nfse_filter_user", password="password")
+        http_client = HttpClient()
+        http_client.login(username="nfse_filter_user", password="password")
+        resp = http_client.get(reverse("nfse_list"), {"provider": "NACIONAL"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "1234")
+
+    def test_parse_decompressed_nfse_xml_tolerates_release2_and_3_tags(self):
+        sample_xml = """<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.01">
+            <infNFSe Id="NFS355030822123456780001950000000001234261204242A9K27">
+                <nNFSe>1234</nNFSe>
+                <ambGer>2</ambGer>
+                <verCalcIBSCBS>1.2.0</verCalcIBSCBS>
+                <dhProc>2026-12-08T14:00:00-03:00</dhProc>
+                <emit>
+                    <CNPJ>12345678000195</CNPJ>
+                </emit>
+                <emitRepres>
+                    <indRepres>3</indRepres>
+                    <CPF>11122233344</CPF>
+                </emitRepres>
+                <valores>
+                    <vLiq>2500.00</vLiq>
+                </valores>
+                <IBSCBS>
+                    <totCIBS>
+                        <vTotNF>2500.00</vTotNF>
+                    </totCIBS>
+                </IBSCBS>
+                <DPS versao="1.01">
+                    <infDPS Id="DPS355030821234567800019504242000000000000001">
+                        <serie>4242</serie>
+                        <nDPS>1</nDPS>
+                        <indDest>0</indDest>
+                        <serv>
+                            <cServ>
+                                <cTribNac>010101</cTribNac>
+                                <cNBS>115029000</cNBS>
+                                <xDescServ>Consulting</xDescServ>
+                            </cServ>
+                        </serv>
+                        <IBSCBS>
+                            <valores>
+                                <trib>
+                                    <CST>410</CST>
+                                    <cClassTrib>410004</cClassTrib>
+                                </trib>
+                            </valores>
+                        </IBSCBS>
+                    </infDPS>
+                </DPS>
+            </infNFSe>
+        </NFSe>"""
+
+        parsed = _parse_decompressed_nfse_xml(sample_xml)
+        self.assertEqual(parsed["numero_nf"], "1234")
+        self.assertEqual(parsed["emit_cnpj"], "12345678000195")
+        self.assertEqual(parsed["cst_ibs_cbs"], "410")
+        self.assertEqual(parsed["c_class_trib_ibs_cbs"], "410004")
+        self.assertEqual(parsed["c_ind_op_ibs_cbs"], "")
+
+    @patch("core.utils.http.requests.post")
+    @patch("core.utils.http.requests.get")
+    def test_v102_emitir_nfse_cst_410_does_not_backfill_cindop(self, mock_get, mock_post):
+        import base64
+        import gzip
+
+        self.company.enable_cbs_ibs = True
+        self.company.save()
+
+        def side_effect_get(url, *args, **kwargs):
+            resp = MagicMock()
+            resp.content = b""
+            if "/cnc/consulta/cad" in url:
+                resp.status_code = 404
+                resp.json.return_value = None
+            else:
+                resp.status_code = 404
+            return resp
+
+        mock_get.side_effect = side_effect_get
+
+        nfse_xml = """<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.01">
+            <infNFSe>
+                <nNFSe>4321</nNFSe>
+                <dhProc>2026-12-08T14:00:00-03:00</dhProc>
+                <DPS versao="1.01">
+                    <infDPS>
+                        <indDest>0</indDest>
+                        <IBSCBS>
+                            <valores>
+                                <trib>
+                                    <CST>410</CST>
+                                    <cClassTrib>410004</cClassTrib>
+                                </trib>
+                            </valores>
+                        </IBSCBS>
+                    </infDPS>
+                </DPS>
+            </infNFSe>
+        </NFSe>"""
+        nfse_b64 = base64.b64encode(gzip.compress(nfse_xml.encode("utf-8"))).decode("utf-8")
+
+        post_resp = MagicMock()
+        post_resp.status_code = 201
+        post_resp.content = b"OK"
+        post_resp.text = "OK"
+        post_resp.json.return_value = {
+            "chaveAcesso": "355030822123456780001950000000004321261204242A9K27",
+            "nfseXmlGZipB64": nfse_b64,
+        }
+        mock_post.return_value = post_resp
+
+        provider = NacionalProvider()
+        result = provider.emitir_nfse(self.invoice)
+
+        self.assertTrue(result.sucesso)
+        self.assertEqual(result.numero_nf, "4321")
+        self.assertEqual(result.cst_ibs_cbs, "410")
+        self.assertEqual(result.c_class_trib_ibs_cbs, "410004")
+        self.assertEqual(result.c_ind_op_ibs_cbs, "")
+
+    def test_url_routing_for_v101_v102_and_invalid_layout(self):
+        provider = NacionalProvider()
+
+        with override_settings(
+            NFSE_NACIONAL_LAYOUT_VERSION="1.02",
+            NFSE_NACIONAL_PROD_URL="https://sefin.nfse.gov.br/SefinNacional",
+            NFSE_NACIONAL_PROD_V102_URL="https://sefin.nfse.gov.br/SefinNacional/v102",
+            NFSE_NACIONAL_ADN_PROD_URL="https://adn.nfse.gov.br/contribuintes",
+            NFSE_NACIONAL_ADN_PROD_V102_URL="https://adn.nfse.gov.br/contribuintes/v102",
+        ):
+            sefin_url, _ = provider._get_urls(debug_mode=False)
+            adn_url = provider._get_adn_contribuintes_url(debug_mode=False)
+            self.assertEqual(sefin_url, "https://sefin.nfse.gov.br/SefinNacional/v102")
+            self.assertEqual(adn_url, "https://adn.nfse.gov.br/contribuintes/v102")
+
+        with override_settings(
+            NFSE_NACIONAL_LAYOUT_VERSION="1.01",
+            NFSE_NACIONAL_PROD_URL="https://sefin.nfse.gov.br/SefinNacional",
+            NFSE_NACIONAL_PROD_V102_URL="https://sefin.nfse.gov.br/SefinNacional/v102",
+            NFSE_NACIONAL_ADN_PROD_URL="https://adn.nfse.gov.br/contribuintes",
+            NFSE_NACIONAL_ADN_PROD_V102_URL="https://adn.nfse.gov.br/contribuintes/v102",
+        ):
+            sefin_url, _ = provider._get_urls(debug_mode=False)
+            adn_url = provider._get_adn_contribuintes_url(debug_mode=False)
+            self.assertEqual(sefin_url, "https://sefin.nfse.gov.br/SefinNacional")
+            self.assertEqual(adn_url, "https://adn.nfse.gov.br/contribuintes")
+
+        with override_settings(NFSE_NACIONAL_LAYOUT_VERSION="9.99"):
+            with self.assertRaises(ValueError):
+                provider._get_layout_version()
+
+    @patch("core.utils.http.requests.post")
+    def test_cancelar_nfse_validates_ped_reg_evento_xsd_on_both_layouts(self, mock_post):
+        import base64
+        import gzip
+
+        chave_50 = "35503082212345678000195000000000123426120424200017"
+        nf = NotaFiscal.objects.create(
+            invoice=self.invoice,
+            nf_number="1234",
+            chave_acesso_nacional=chave_50,
+            amount_brl=Decimal("2500.00"),
+            issue_date=date.today(),
+        )
+
+        ev_xml = "<evento><infEvento><dhProc>2026-12-08T14:05:00-03:00</dhProc></infEvento></evento>"
+        ev_b64 = base64.b64encode(gzip.compress(ev_xml.encode("utf-8"))).decode("utf-8")
+
+        post_resp = MagicMock()
+        post_resp.status_code = 201
+        post_resp.content = b"OK"
+        post_resp.text = "OK"
+        post_resp.json.return_value = {"eventoXmlGZipB64": ev_b64}
+        mock_post.return_value = post_resp
+
+        provider = NacionalProvider()
+
+        with override_settings(NFSE_NACIONAL_LAYOUT_VERSION="1.01"):
+            res_101 = provider.cancelar_nfse(nf)
+            self.assertTrue(res_101.sucesso, res_101.erros)
+            self._validate_xsd(
+                res_101.xml_enviado,
+                "core",
+                "nfse",
+                "nacional",
+                "xsd",
+                "nfse-esquemas_xsd-v1-01-20260209",
+                "Schemas",
+                "1.01",
+                "pedRegEvento_v1.01.xsd",
+            )
+
+        with override_settings(NFSE_NACIONAL_LAYOUT_VERSION="1.02"):
+            res_102 = provider.cancelar_nfse(nf)
+            self.assertTrue(res_102.sucesso, res_102.erros)
+            self._validate_xsd(
+                res_102.xml_enviado,
+                "core",
+                "nfse",
+                "nacional",
+                "xsd",
+                "esquemas-xsd-producao-restrita-20261124",
+                "pedRegEvento_v1.01.xsd",
+            )
+
+    def test_danfse_smoke_renders_nt009_release2_and_3_xml(self):
+        from brazilfiscalreport.danfse import Danfse, DanfseConfig
+
+        xml = """<?xml version="1.0" encoding="UTF-8"?>
+        <NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.01">
+          <infNFSe Id="NFS355030822123456780001950000000001234261204242A9K27">
+            <xLocEmi>São Paulo</xLocEmi>
+            <xLocPrestacao>São Paulo</xLocPrestacao>
+            <nNFSe>1234</nNFSe>
+            <xTribNac>Análise e desenvolvimento de sistemas</xTribNac>
+            <verAplic>1.0.0</verAplic>
+            <ambGer>2</ambGer>
+            <verCalcIBSCBS>1.2.0</verCalcIBSCBS>
+            <tpEmis>1</tpEmis>
+            <cStat>100</cStat>
+            <dhProc>2026-12-08T14:00:00-03:00</dhProc>
+            <nDFSe>1234</nDFSe>
+            <emit>
+              <CNPJ>12345678000195</CNPJ>
+              <xNome>Synthetic IT Services Ltda</xNome>
+              <enderNac>
+                <xLgr>Av Paulista</xLgr>
+                <nro>1000</nro>
+                <xBairro>Bela Vista</xBairro>
+                <cMun>3550308</cMun>
+                <UF>SP</UF>
+                <CEP>01310100</CEP>
+              </enderNac>
+            </emit>
+            <emitRepres>
+              <indRepres>3</indRepres>
+              <CPF>11122233344</CPF>
+            </emitRepres>
+            <valores>
+              <vLiq>2500.00</vLiq>
+            </valores>
+            <DPS versao="1.01">
+              <infDPS Id="DPS355030821234567800019504242000000000000001">
+                <tpAmb>2</tpAmb>
+                <dhEmi>2026-12-08T14:00:00-03:00</dhEmi>
+                <verAplic>1.0.0</verAplic>
+                <serie>4242</serie>
+                <nDPS>1</nDPS>
+                <dCompet>2026-12-08</dCompet>
+                <tpEmit>1</tpEmit>
+                <finNFSe>0</finNFSe>
+                <cLocEmi>3550308</cLocEmi>
+                <prest>
+                  <CNPJ>12345678000195</CNPJ>
+                  <regTrib>
+                    <opSimpNac>3</opSimpNac>
+                    <regApTribSN>1</regApTribSN>
+                    <regEspTrib>0</regEspTrib>
+                  </regTrib>
+                </prest>
+                <toma>
+                  <cNaoNIF>2</cNaoNIF>
+                  <xNome>Foreign Test Client LLC</xNome>
+                  <end>
+                    <endExt>
+                      <cPais>US</cPais>
+                      <cEndPost>10001</cEndPost>
+                      <xCidade>New York</xCidade>
+                      <xEstProvReg>NY</xEstProvReg>
+                    </endExt>
+                    <xLgr>123 Broadway</xLgr>
+                    <nro>100</nro>
+                    <xBairro>Manhattan</xBairro>
+                  </end>
+                </toma>
+                <indDest>0</indDest>
+                <serv>
+                  <locPrest>
+                    <cLocPrestacao>3550308</cLocPrestacao>
+                  </locPrest>
+                  <cServ>
+                    <cTribNac>010101</cTribNac>
+                    <cNBS>115029000</cNBS>
+                    <xDescServ>Software consulting services</xDescServ>
+                  </cServ>
+                  <comExt>
+                    <mdPrestacao>1</mdPrestacao>
+                    <vincPrest>0</vincPrest>
+                    <tpMoeda>220</tpMoeda>
+                    <vFatura>500.00</vFatura>
+                    <mecAFComexP>01</mecAFComexP>
+                    <mecAFComexT>01</mecAFComexT>
+                    <movTempBens>1</movTempBens>
+                    <mdic>0</mdic>
+                  </comExt>
+                </serv>
+                <valores>
+                  <vServPrest>
+                    <vServ>2500.00</vServ>
+                  </vServPrest>
+                  <trib>
+                    <tribMun>
+                      <tribISSQN>3</tribISSQN>
+                      <cPaisResult>US</cPaisResult>
+                      <tpRetISSQN>1</tpRetISSQN>
+                    </tribMun>
+                    <totTrib>
+                      <pTotTribSN>6.00</pTotTribSN>
+                    </totTrib>
+                  </trib>
+                </valores>
+                <IBSCBS>
+                  <valores>
+                    <trib>
+                      <CST>410</CST>
+                      <cClassTrib>410004</cClassTrib>
+                    </trib>
+                  </valores>
+                </IBSCBS>
+              </infDPS>
+            </DPS>
+          </infNFSe>
+        </NFSe>"""
+
+        danfse = Danfse(
+            xml=xml,
+            config=DanfseConfig(watermark_cancelled=False, display_canhoto=False),
+        )
+        pdf_bytes = bytes(danfse.output())
+        self.assertTrue(pdf_bytes.startswith(b"%PDF"))
