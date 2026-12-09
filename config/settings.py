@@ -281,7 +281,9 @@ NFSE_NACIONAL_V102_XML_VERSION = (
 NFSE_NACIONAL_PROD_URL = os.environ.get(
     "NFSE_NACIONAL_PROD_URL", "https://sefin.nfse.gov.br/SefinNacional"
 )
-NFSE_NACIONAL_PROD_V102_URL = os.environ.get("NFSE_NACIONAL_PROD_V102_URL", "")
+NFSE_NACIONAL_PROD_V102_URL = os.environ.get(
+    "NFSE_NACIONAL_PROD_V102_URL", "https://sefin.nfse.gov.br/v2"
+)
 NFSE_NACIONAL_DEBUG_URL = os.environ.get(
     "NFSE_NACIONAL_DEBUG_URL",
     "https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional",
@@ -290,7 +292,7 @@ NFSE_NACIONAL_ADN_PROD_URL = os.environ.get(
     "NFSE_NACIONAL_ADN_PROD_URL", "https://adn.nfse.gov.br/contribuintes"
 )
 NFSE_NACIONAL_ADN_PROD_V102_URL = os.environ.get(
-    "NFSE_NACIONAL_ADN_PROD_V102_URL", ""
+    "NFSE_NACIONAL_ADN_PROD_V102_URL", NFSE_NACIONAL_ADN_PROD_URL
 )
 NFSE_NACIONAL_ADN_DEBUG_URL = os.environ.get(
     "NFSE_NACIONAL_ADN_DEBUG_URL",

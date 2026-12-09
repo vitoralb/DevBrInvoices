@@ -1,14 +1,14 @@
 from dataclasses import dataclass
 
-from core.nfse.nacional.schemas.v1_02.tipos_complexos_v1_01 import Tcdps
+from core.nfse.nacional.schemas.v1_02.tipos_complexos_v1_02 import Tcnfse
 
 __NAMESPACE__ = "http://www.sped.fazenda.gov.br/nfse"
 
 
 @dataclass(kw_only=True)
-class Dps(Tcdps):
-    """Schema XML da Declaração de Prestação de Serviços - DPS"""
+class Nfse(Tcnfse):
+    """Schema XML da Nota Fiscal de Serviços Eletrônica - NFS-e"""
 
     class Meta:
-        name = "DPS"
+        name = "NFSe"
         namespace = "http://www.sped.fazenda.gov.br/nfse"

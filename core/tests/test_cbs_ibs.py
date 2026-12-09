@@ -759,34 +759,25 @@ class CbsIbsFormsValidationTests(TestCase):
 
 @override_settings(NFSE_NACIONAL_LAYOUT_VERSION="1.02")
 class CbsIbsDpsV102AndRelease3Tests(_BaseCbsIbsDpsTests):
-    def _validate_xsd(
-        self, xml_str: str, *xsd_rel_parts: str, normalize_v102_versao: bool = False
-    ):
+    def _validate_xsd(self, xml_str: str, *xsd_rel_parts: str):
         xsd_path = os.path.join(str(settings.BASE_DIR), *xsd_rel_parts)
         self.assertTrue(os.path.exists(xsd_path), f"XSD schema file not found at {xsd_path}")
         xmlschema = etree.XMLSchema(etree.parse(xsd_path))
         doc = etree.fromstring(xml_str.encode("utf-8"))
-        if normalize_v102_versao:
-            # The 20261124 Release 2 XSD zip still defines TVerNFSe as 1\.00|1\.01,
-            # while live Release 3 SefinNacional_1.8.0 requires versao="1.02".
-            self.assertEqual(doc.attrib.get("versao"), "1.02")
-            doc.attrib["versao"] = "1.01"
         is_valid = xmlschema.validate(doc)
         error_messages = [f"{err.message} (line {err.line})" for err in xmlschema.error_log]
         self.assertTrue(is_valid, f"XSD validation failed: {error_messages}")
 
-    def _validate_v102_dps_xsd(
-        self, signed_xml: str, normalize_v102_versao: bool = True
-    ):
+    def _validate_v102_dps_xsd(self, signed_xml: str):
         self._validate_xsd(
             signed_xml,
             "core",
             "nfse",
             "nacional",
             "xsd",
-            "esquemas-xsd-producao-restrita-20261124",
-            "DPS_v1.01.xsd",
-            normalize_v102_versao=normalize_v102_versao,
+            "esquemas-xsd-producao-restrita-20261208",
+            "1.02",
+            "DPS_v1.02.xsd",
         )
 
     def test_v102_dps_without_ibscbs_has_inf_dps_fields_vfatura_and_validates_xsd(self):
@@ -821,7 +812,15 @@ class CbsIbsDpsV102AndRelease3Tests(_BaseCbsIbsDpsTests):
 
         root = etree.fromstring(signed_xml.encode("utf-8"))
         self.assertEqual(root.attrib.get("versao"), "1.01")
-        self._validate_v102_dps_xsd(signed_xml, normalize_v102_versao=False)
+        self._validate_xsd(
+            signed_xml,
+            "core",
+            "nfse",
+            "nacional",
+            "xsd",
+            "esquemas-xsd-producao-restrita-20261124",
+            "DPS_v1.01.xsd",
+        )
 
     def test_v102_dps_with_export_cst_410_omits_cindop_and_validates_xsd(self):
         self.company.enable_cbs_ibs = True
@@ -923,7 +922,7 @@ class CbsIbsDpsV102AndRelease3Tests(_BaseCbsIbsDpsTests):
                     <CNPJ>12345678000195</CNPJ>
                 </emit>
                 <emitRepres>
-                    <indRepres>3</indRepres>
+                    <indRepresentacao>3</indRepresentacao>
                     <CPF>11122233344</CPF>
                 </emitRepres>
                 <valores>
@@ -1030,24 +1029,36 @@ class CbsIbsDpsV102AndRelease3Tests(_BaseCbsIbsDpsTests):
     def test_url_routing_for_v101_v102_and_invalid_layout(self):
         provider = NacionalProvider()
 
+        with override_settings(NFSE_NACIONAL_LAYOUT_VERSION="1.02"):
+            sefin_url, _ = provider._get_urls(debug_mode=False)
+            adn_url = provider._get_adn_contribuintes_url(debug_mode=False)
+            self.assertEqual(sefin_url, "https://sefin.nfse.gov.br/v2")
+            self.assertEqual(adn_url, "https://adn.nfse.gov.br/contribuintes")
+
+        with override_settings(NFSE_NACIONAL_LAYOUT_VERSION="1.01"):
+            sefin_url, _ = provider._get_urls(debug_mode=False)
+            adn_url = provider._get_adn_contribuintes_url(debug_mode=False)
+            self.assertEqual(sefin_url, "https://sefin.nfse.gov.br/SefinNacional")
+            self.assertEqual(adn_url, "https://adn.nfse.gov.br/contribuintes")
+
         with override_settings(
             NFSE_NACIONAL_LAYOUT_VERSION="1.02",
             NFSE_NACIONAL_PROD_URL="https://sefin.nfse.gov.br/SefinNacional",
-            NFSE_NACIONAL_PROD_V102_URL="https://sefin.nfse.gov.br/SefinNacional/v102",
+            NFSE_NACIONAL_PROD_V102_URL="https://sefin.nfse.gov.br/v2-custom",
             NFSE_NACIONAL_ADN_PROD_URL="https://adn.nfse.gov.br/contribuintes",
-            NFSE_NACIONAL_ADN_PROD_V102_URL="https://adn.nfse.gov.br/contribuintes/v102",
+            NFSE_NACIONAL_ADN_PROD_V102_URL="https://adn.nfse.gov.br/contribuintes/custom",
         ):
             sefin_url, _ = provider._get_urls(debug_mode=False)
             adn_url = provider._get_adn_contribuintes_url(debug_mode=False)
-            self.assertEqual(sefin_url, "https://sefin.nfse.gov.br/SefinNacional/v102")
-            self.assertEqual(adn_url, "https://adn.nfse.gov.br/contribuintes/v102")
+            self.assertEqual(sefin_url, "https://sefin.nfse.gov.br/v2-custom")
+            self.assertEqual(adn_url, "https://adn.nfse.gov.br/contribuintes/custom")
 
         with override_settings(
             NFSE_NACIONAL_LAYOUT_VERSION="1.01",
             NFSE_NACIONAL_PROD_URL="https://sefin.nfse.gov.br/SefinNacional",
-            NFSE_NACIONAL_PROD_V102_URL="https://sefin.nfse.gov.br/SefinNacional/v102",
+            NFSE_NACIONAL_PROD_V102_URL="https://sefin.nfse.gov.br/v2-custom",
             NFSE_NACIONAL_ADN_PROD_URL="https://adn.nfse.gov.br/contribuintes",
-            NFSE_NACIONAL_ADN_PROD_V102_URL="https://adn.nfse.gov.br/contribuintes/v102",
+            NFSE_NACIONAL_ADN_PROD_V102_URL="https://adn.nfse.gov.br/contribuintes/custom",
         ):
             sefin_url, _ = provider._get_urls(debug_mode=False)
             adn_url = provider._get_adn_contribuintes_url(debug_mode=False)
@@ -1100,17 +1111,23 @@ class CbsIbsDpsV102AndRelease3Tests(_BaseCbsIbsDpsTests):
             )
 
         with override_settings(NFSE_NACIONAL_LAYOUT_VERSION="1.02"):
+            chave_r3 = "355030822123456780001950000000001234261204242A9K27"
+            nf.chave_acesso_nacional = chave_r3
+            nf.save()
+
             res_102 = provider.cancelar_nfse(nf)
             self.assertTrue(res_102.sucesso, res_102.erros)
+            ev_root = etree.fromstring(res_102.xml_enviado.encode("utf-8"))
+            self.assertEqual(ev_root.attrib.get("versao"), "1.02")
             self._validate_xsd(
                 res_102.xml_enviado,
                 "core",
                 "nfse",
                 "nacional",
                 "xsd",
-                "esquemas-xsd-producao-restrita-20261124",
-                "pedRegEvento_v1.01.xsd",
-                normalize_v102_versao=True,
+                "esquemas-xsd-producao-restrita-20261208",
+                "1.02",
+                "pedRegEvento_v1.02.xsd",
             )
 
     def test_danfse_smoke_renders_nt009_release2_and_3_xml(self):
@@ -1143,7 +1160,7 @@ class CbsIbsDpsV102AndRelease3Tests(_BaseCbsIbsDpsTests):
               </enderNac>
             </emit>
             <emitRepres>
-              <indRepres>3</indRepres>
+              <indRepresentacao>3</indRepresentacao>
               <CPF>11122233344</CPF>
             </emitRepres>
             <valores>

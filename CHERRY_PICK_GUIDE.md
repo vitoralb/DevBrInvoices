@@ -26,11 +26,11 @@ Historically, `dev` diverged from `master` to develop Sefin Nacional RTC / NT009
 
 - **Layout packages & XSD references**:
   - `v1.01` (`core/nfse/nacional/schemas/v1_01/` + `core/nfse/nacional/xsd/nfse-esquemas_xsd-v1-01-20260209/`) — NT004 production baseline.
-  - `v1.02` (`core/nfse/nacional/schemas/v1_02/` + `core/nfse/nacional/xsd/esquemas-xsd-producao-restrita-20261124/`) — NT009 Releases 1–3 (`finNFSe` and `indDest` under `infDPS`, `comExt/vFatura`, `trib/CST` & `cClassTrib` without `gIBSCBS`, Rule `E0859` omitting `cIndOp` for `CST=410`).
+  - `v1.02` (`core/nfse/nacional/schemas/v1_02/` + `core/nfse/nacional/xsd/esquemas-xsd-producao-restrita-20261208/1.02/`) — NT009 Releases 1–3 (`finNFSe` and `indDest` under `infDPS`, `comExt/vFatura`, `trib/CST` & `cClassTrib` without `gIBSCBS`, Rule `E0859` omitting `cIndOp` for `CST=410`, Release 3 alphanumeric key patterns, and `<emitRepres>`).
 - **Environment variables** (`config/settings.py`):
   - `NFSE_NACIONAL_LAYOUT_VERSION`: defaults to `"1.01"` when `ENVIRONMENT=prod` and `"1.02"` when `ENVIRONMENT=dev`.
-  - `NFSE_NACIONAL_V102_XML_VERSION`: defaults to `"1.02"` (the XML `versao` attribute required by live `SefinNacional_1.8.0` Release 3 as of `07/12/2026`; override to `"1.01"` only if targeting a `v1.02` endpoint still enforcing the older `20261124` `TVerNFSe` pattern).
-  - `NFSE_NACIONAL_PROD_V102_URL` and `NFSE_NACIONAL_ADN_PROD_V102_URL`: optional production endpoint overrides used when `debug_mode=False` and `NFSE_NACIONAL_LAYOUT_VERSION="1.02"` (falling back to `NFSE_NACIONAL_PROD_URL` / `NFSE_NACIONAL_ADN_PROD_URL` with a warning if unset).
+  - `NFSE_NACIONAL_V102_XML_VERSION`: defaults to `"1.02"` (matching the official `20261208` `v1.02` XSDs and live `SefinNacional_1.8.0` Release 3; override to `"1.01"` only if targeting a `v1.02` endpoint still enforcing the older `20261124` `TVerNFSe` pattern).
+  - `NFSE_NACIONAL_PROD_V102_URL` and `NFSE_NACIONAL_ADN_PROD_V102_URL`: production endpoint URLs used when `debug_mode=False` and `NFSE_NACIONAL_LAYOUT_VERSION="1.02"`. `NFSE_NACIONAL_PROD_V102_URL` defaults to `https://sefin.nfse.gov.br/v2` and `NFSE_NACIONAL_ADN_PROD_V102_URL` defaults to `NFSE_NACIONAL_ADN_PROD_URL` (`https://adn.nfse.gov.br/contribuintes`, as `adn.nfse.gov.br/v2` is ADN Recepção only).
 
 When `NFSE_NACIONAL_LAYOUT_VERSION="1.01"` (the production default), `master` produces identical `v1.01` XML payloads and targets the existing production endpoints. Flipping production to `v1.02` is strictly an `.env` change once the new endpoints are verified.
 

@@ -2,7 +2,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional
 
-from core.nfse.nacional.schemas.v1_02.tipos_simples_v1_01 import (
+from core.nfse.nacional.schemas.v1_02.tipos_complexos_v1_02 import TcemitRepres
+from core.nfse.nacional.schemas.v1_02.tipos_simples_v1_02 import (
     TsambGeradorEvt,
     TscodigoEventoNfse,
     TscodJustAnaliseFiscalCanc,
@@ -264,7 +265,7 @@ class Te105102:
             "required": True,
             "max_length": 50,
             "white_space": "preserve",
-            "pattern": r"[0-9]{6}([0-9A-Z]{14})[0-9]{30}",
+            "pattern": r"[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]",
         }
     )
 
@@ -723,7 +724,7 @@ class Te205208:
             "namespace": "http://www.sped.fazenda.gov.br/nfse",
             "required": True,
             "white_space": "preserve",
-            "pattern": r"[0-9]{8}(1[0-9]{14}|2[0-9A-Z]{14})[0-9]{33}",
+            "pattern": r"[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]{7}",
         }
     )
     x_motivo: str = field(
@@ -914,7 +915,7 @@ class Te305103:
             "namespace": "http://www.sped.fazenda.gov.br/nfse",
             "required": True,
             "white_space": "preserve",
-            "pattern": r"[0-9]{8}(1[0-9]{14}|2[0-9A-Z]{14})[0-9]{33}",
+            "pattern": r"[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]{7}",
         }
     )
 
@@ -1024,7 +1025,7 @@ class TcinfPedReg:
             "required": True,
             "max_length": 50,
             "white_space": "preserve",
-            "pattern": r"[0-9]{6}([0-9A-Z]{14})[0-9]{30}",
+            "pattern": r"[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]",
         }
     )
     e101101: Optional[Te101101] = field(
@@ -1146,7 +1147,7 @@ class TcinfPedReg:
             "required": True,
             "max_length": 59,
             "white_space": "preserve",
-            "pattern": r"PRE[0-9]{8}(1[0-9]{14}|2[0-9A-Z]{14})[0-9]{33}",
+            "pattern": r"PRE[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9][0-9]{6}",
         }
     )
 
@@ -1178,7 +1179,7 @@ class TcpedRegEvt:
             "required": True,
             "max_length": 4,
             "white_space": "preserve",
-            "pattern": r"1\.00|1\.01",
+            "pattern": r"1\.02",
         }
     )
 
@@ -1201,6 +1202,8 @@ class TcinfEvento:
         formato UTC (Universal Coordinated Time): AAAA-MM-DDThh:mm:ssTZD
     :ivar n_dfse: Número sequencial do documento gerado por ambiente
         gerador de DFSe do município
+    :ivar emit_repres: Grupo de informações do representante do
+        emitente.
     :ivar ped_reg_evento: Leiaute do pedido de registro do evento gerado
         pelo autor do evento
     :ivar id:
@@ -1260,6 +1263,14 @@ class TcinfEvento:
             "pattern": r"[0-9]{1,13}",
         }
     )
+    emit_repres: Optional[TcemitRepres] = field(
+        default=None,
+        metadata={
+            "name": "emitRepres",
+            "type": "Element",
+            "namespace": "http://www.sped.fazenda.gov.br/nfse",
+        },
+    )
     ped_reg_evento: TcpedRegEvt = field(
         metadata={
             "name": "pedRegEvento",
@@ -1275,7 +1286,7 @@ class TcinfEvento:
             "required": True,
             "max_length": 62,
             "white_space": "preserve",
-            "pattern": r"EVT[0-9]{8}(1[0-9]{14}|2[0-9A-Z]{14})[0-9]{36}",
+            "pattern": r"EVT[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]{10}",
         }
     )
 
@@ -1307,6 +1318,6 @@ class Tcevento:
             "required": True,
             "max_length": 4,
             "white_space": "preserve",
-            "pattern": r"1\.00|1\.01",
+            "pattern": r"1\.02",
         }
     )

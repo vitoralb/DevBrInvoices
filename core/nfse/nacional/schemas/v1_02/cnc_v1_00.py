@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from core.nfse.nacional.schemas.v1_02.tipos_cnc_v1_00 import Tcnc
+from core.nfse.nacional.schemas.v1_02.tipos_cnc_v1_02 import Tcnc
 
 __NAMESPACE__ = "http://www.sped.fazenda.gov.br/nfse"
 

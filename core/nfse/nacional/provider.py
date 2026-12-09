@@ -320,7 +320,12 @@ class NacionalProvider(NFSeProvider):
             )
             if self._get_layout_version() == "1.02":
                 v102_url = (
-                    getattr(settings, "NFSE_NACIONAL_PROD_V102_URL", "") or ""
+                    getattr(
+                        settings,
+                        "NFSE_NACIONAL_PROD_V102_URL",
+                        "https://sefin.nfse.gov.br/v2",
+                    )
+                    or ""
                 ).strip()
                 if v102_url:
                     base_url = v102_url
@@ -360,10 +365,6 @@ class NacionalProvider(NFSeProvider):
             ).strip()
             if v102_url:
                 return v102_url.rstrip("/")
-            logger.warning(
-                "NFSE_NACIONAL_LAYOUT_VERSION='1.02' em produção sem NFSE_NACIONAL_ADN_PROD_V102_URL definido; usando NFSE_NACIONAL_ADN_PROD_URL (%s).",
-                default_prod_url,
-            )
         return default_prod_url.rstrip("/")
 
     def _get_cnc_url(self, debug_mode: bool) -> str:

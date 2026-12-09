@@ -1,15 +1,15 @@
 from core.nfse.nacional.schemas.v1_02.cnc_v1_00 import Cnc
-from core.nfse.nacional.schemas.v1_02.dps_v1_01 import Dps
-from core.nfse.nacional.schemas.v1_02.evento_v1_01 import Evento
-from core.nfse.nacional.schemas.v1_02.nfse_v1_01 import Nfse
-from core.nfse.nacional.schemas.v1_02.ped_reg_evento_v1_01 import PedRegEvento
-from core.nfse.nacional.schemas.v1_02.tipos_cnc_v1_00 import (
+from core.nfse.nacional.schemas.v1_02.dps_v1_02 import Dps
+from core.nfse.nacional.schemas.v1_02.evento_v1_02 import Evento
+from core.nfse.nacional.schemas.v1_02.nfse_v1_02 import Nfse
+from core.nfse.nacional.schemas.v1_02.ped_reg_evento_v1_02 import PedRegEvento
+from core.nfse.nacional.schemas.v1_02.tipos_cnc_v1_02 import (
     TcenderContribuinteCnc,
     TcinfCnc,
     TcinfoContribuinteCnc,
     Tcnc,
 )
-from core.nfse.nacional.schemas.v1_02.tipos_complexos_v1_01 import (
+from core.nfse.nacional.schemas.v1_02.tipos_complexos_v1_02 import (
     TcatvEvento,
     TcbeneficioMunicipal,
     TccomExterior,
@@ -19,6 +19,8 @@ from core.nfse.nacional.schemas.v1_02.tipos_complexos_v1_01 import (
     TcdocOutNfse,
     Tcdps,
     Tcemitente,
+    TcemitRepres,
+    TcemitRepresIndRepresentacao,
     Tcendereco,
     TcenderecoEmitente,
     TcenderecoSimples,
@@ -89,7 +91,7 @@ from core.nfse.nacional.schemas.v1_02.tipos_complexos_v1_01 import (
     TcvdescCondIncond,
     TcvservPrest,
 )
-from core.nfse.nacional.schemas.v1_02.tipos_eventos_v1_01 import (
+from core.nfse.nacional.schemas.v1_02.tipos_eventos_v1_02 import (
     Tcevento,
     TcinfEvento,
     TcinfPedReg,
@@ -127,7 +129,7 @@ from core.nfse.nacional.schemas.v1_02.tipos_eventos_v1_01 import (
     Te305103,
     Te305103XDesc,
 )
-from core.nfse.nacional.schemas.v1_02.tipos_simples_v1_01 import (
+from core.nfse.nacional.schemas.v1_02.tipos_simples_v1_02 import (
     Tbmissqn,
     TsajusteBclocImoveis,
     TsambGeradorEvt,
@@ -242,6 +244,8 @@ __all__ = [
     "TcdocAjusteBc",
     "TcdocNfnfs",
     "TcdocOutNfse",
+    "TcemitRepres",
+    "TcemitRepresIndRepresentacao",
     "Tcemitente",
     "TcenderExt",
     "TcenderExtSimples",

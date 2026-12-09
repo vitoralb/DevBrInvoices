@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import List, Optional
 
-from core.nfse.nacional.schemas.v1_02.tipos_simples_v1_01 import (
+from core.nfse.nacional.schemas.v1_02.tipos_simples_v1_02 import (
     TsregEspTrib,
     TssituacaoEmissaoNfse,
     TstipoAmbiente,

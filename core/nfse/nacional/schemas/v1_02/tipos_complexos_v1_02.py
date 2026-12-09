@@ -1,7 +1,8 @@
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import List, Optional
 
-from core.nfse.nacional.schemas.v1_02.tipos_simples_v1_01 import (
+from core.nfse.nacional.schemas.v1_02.tipos_simples_v1_02 import (
     Tbmissqn,
     TsajusteBclocImoveis,
     TsambGeradorNfse,
@@ -284,6 +285,12 @@ class TcdocOutNfse:
     )
 
 
+class TcemitRepresIndRepresentacao(Enum):
+    VALUE_1 = 1
+    VALUE_2 = 2
+    VALUE_3 = 3
+
+
 @dataclass(kw_only=True)
 class TcenderExt:
     """
@@ -560,7 +567,7 @@ class TcinfoRefNfse:
             "max_occurs": 99,
             "max_length": 50,
             "white_space": "preserve",
-            "pattern": r"[0-9]{6}([0-9A-Z]{14})[0-9]{30}",
+            "pattern": r"[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]",
         },
     )
 
@@ -1735,6 +1742,43 @@ class TccomExterior:
 
 
 @dataclass(kw_only=True)
+class TcemitRepres:
+    class Meta:
+        name = "TCEmitRepres"
+
+    ind_representacao: TcemitRepresIndRepresentacao = field(
+        metadata={
+            "name": "indRepresentacao",
+            "type": "Element",
+            "namespace": "http://www.sped.fazenda.gov.br/nfse",
+            "required": True,
+        }
+    )
+    cnpj: Optional[str] = field(
+        default=None,
+        metadata={
+            "name": "CNPJ",
+            "type": "Element",
+            "namespace": "http://www.sped.fazenda.gov.br/nfse",
+            "max_length": 14,
+            "white_space": "preserve",
+            "pattern": r"[0-9A-Z]{14}",
+        },
+    )
+    cpf: Optional[str] = field(
+        default=None,
+        metadata={
+            "name": "CPF",
+            "type": "Element",
+            "namespace": "http://www.sped.fazenda.gov.br/nfse",
+            "max_length": 11,
+            "white_space": "preserve",
+            "pattern": r"[0-9]{11}",
+        },
+    )
+
+
+@dataclass(kw_only=True)
 class TcenderObraEvento:
     """
 
@@ -2209,11 +2253,11 @@ class TcrtcdescontoCondominio:
 
     :ivar tp_desconto: Tipo do desconto: 1 - Desconto Incondicionado; 2
         - Desconto Condicionado;
+    :ivar x_tp_desconto: Descrição do tipo do desconto aplicado pelo
+        Condomínio.
     :ivar v_desconto: Valor do desconto em R$. Os valores informados em
         vDesconto devem corresponder aos valores de vDescIncond e
         vDescCond, conforme o tipo de desconto (tpDesconto) informado.
-    :ivar x_tp_desconto: Descrição do tipo do desconto aplicado pelo
-        Condomínio.
     """
 
     class Meta:
@@ -2227,16 +2271,6 @@ class TcrtcdescontoCondominio:
             "required": True,
         }
     )
-    v_desconto: str = field(
-        metadata={
-            "name": "vDesconto",
-            "type": "Element",
-            "namespace": "http://www.sped.fazenda.gov.br/nfse",
-            "required": True,
-            "white_space": "preserve",
-            "pattern": r"0|0\.[0-9]{2}|[1-9]{1}[0-9]{0,14}(\.[0-9]{2})?",
-        }
-    )
     x_tp_desconto: str = field(
         metadata={
             "name": "xTpDesconto",
@@ -2247,6 +2281,16 @@ class TcrtcdescontoCondominio:
             "max_length": 150,
             "white_space": "preserve",
             "pattern": r"[\s\S]*[^\s][\s\S]*",
+        }
+    )
+    v_desconto: str = field(
+        metadata={
+            "name": "vDesconto",
+            "type": "Element",
+            "namespace": "http://www.sped.fazenda.gov.br/nfse",
+            "required": True,
+            "white_space": "preserve",
+            "pattern": r"0|0\.[0-9]{2}|[1-9]{1}[0-9]{0,14}(\.[0-9]{2})?",
         }
     )
 
@@ -2810,7 +2854,7 @@ class Tcsubstituicao:
             "required": True,
             "max_length": 50,
             "white_space": "preserve",
-            "pattern": r"[0-9]{6}([0-9A-Z]{14})[0-9]{30}",
+            "pattern": r"[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]",
         }
     )
     c_motivo: TscodJustSubst = field(
@@ -4005,7 +4049,7 @@ class TcrtcunidadesImobiliarias:
             "name": "gAjusteBCLocImoveis",
             "type": "Element",
             "namespace": "http://www.sped.fazenda.gov.br/nfse",
-            "max_occurs": 1000,
+            "max_occurs": 10,
         },
     )
 
@@ -4820,12 +4864,12 @@ class TcinfoValores:
             "namespace": "http://www.sped.fazenda.gov.br/nfse",
         },
     )
-    trib: TcinfoTributacao = field(
+    trib: Optional[TcinfoTributacao] = field(
+        default=None,
         metadata={
             "type": "Element",
             "namespace": "http://www.sped.fazenda.gov.br/nfse",
-            "required": True,
-        }
+        },
     )
 
 
@@ -4983,7 +5027,7 @@ class TcinfDps:
             "namespace": "http://www.sped.fazenda.gov.br/nfse",
             "max_length": 50,
             "white_space": "preserve",
-            "pattern": r"[0-9]{6}([0-9A-Z]{14})[0-9]{30}",
+            "pattern": r"[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]",
         },
     )
     c_loc_emi: str = field(
@@ -5100,7 +5144,7 @@ class Tcdps:
             "required": True,
             "max_length": 4,
             "white_space": "preserve",
-            "pattern": r"1\.00|1\.01",
+            "pattern": r"1\.02",
         }
     )
 
@@ -5158,6 +5202,8 @@ class TcinfNfse:
         gerador de DFSe do múnicípio.
     :ivar emit: Grupo de informações da DPS relativas ao emitente da
         NFS-e
+    :ivar emit_repres: Grupo de informações do representante do
+        emitente.
     :ivar valores: Grupo de valores referentes ao Serviço Prestado
     :ivar x_out_inf: Uso da Administração Tributária Municipal.
     :ivar ibscbs: Grupo de informações geradas pelo sistema referentes
@@ -5346,6 +5392,14 @@ class TcinfNfse:
             "required": True,
         }
     )
+    emit_repres: Optional[TcemitRepres] = field(
+        default=None,
+        metadata={
+            "name": "emitRepres",
+            "type": "Element",
+            "namespace": "http://www.sped.fazenda.gov.br/nfse",
+        },
+    )
     valores: TcvaloresNfse = field(
         metadata={
             "type": "Element",
@@ -5388,7 +5442,7 @@ class TcinfNfse:
             "required": True,
             "max_length": 53,
             "white_space": "preserve",
-            "pattern": r"NFS[0-9]{9}[0-9A-Z]{14}[0-9]{27}",
+            "pattern": r"NFS[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]",
         }
     )
 
@@ -5420,6 +5474,6 @@ class Tcnfse:
             "required": True,
             "max_length": 4,
             "white_space": "preserve",
-            "pattern": r"1\.00|1\.01",
+            "pattern": r"1\.02",
         }
     )
