@@ -1,18 +1,15 @@
 import re
 import base64
-from decimal import Decimal, ROUND_HALF_UP
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from core.nfse.paulistana.schemas_v1.tipos_nfe_v01 import TpRps as TpRpsV1
+from core.utils.rounding import to_cents_int
 
 
 def _to_cents_int(val) -> int:
-    """Convert string/float/Decimal to integer cents without floating point precision issues."""
-    if not val:
-        return 0
-    d = Decimal(str(val))
-    return int((d * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    """Convert string/float/Decimal to integer cents using RFB's ROUND_HALF_EVEN."""
+    return to_cents_int(val)
 
 
 def _is_retido(val) -> str:

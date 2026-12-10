@@ -4,12 +4,19 @@ import re
 from django import forms
 from django.core.exceptions import ValidationError
 from .models import (
+    C_ATV_SN_CHOICES,
     Client,
+    CompanySettings,
     Invoice,
     InvoiceItem,
     EmailTemplate,
     InvoiceTemplate,
     InvoiceTemplateItem,
+    REG_AP_IBSCBS_SN_CHOICES,
+)
+from core.nfse.nacional.rtc_simples import (
+    normalize_c_atv_sn,
+    validate_c_atv_sn_and_c_class_trib,
 )
 from django.forms import inlineformset_factory
 
@@ -52,6 +59,14 @@ def validate_macros(text, valid_macros):
     return text
 
 
+def _default_c_atv_sn(instance=None) -> str:
+    """Resolve fallback cAtvSN from instance, CompanySettings, or Fator R default '9'."""
+    if instance and not instance._state.adding and instance.c_atv_sn:
+        return instance.c_atv_sn
+    company = CompanySettings.load()
+    return getattr(company, "c_atv_sn", None) or "9"
+
+
 class InvoiceForm(forms.ModelForm):
     class Meta:
         model = Invoice
@@ -68,6 +83,7 @@ class InvoiceForm(forms.ModelForm):
             "cst_ibs_cbs",
             "c_class_trib_ibs_cbs",
             "c_ind_op_ibs_cbs",
+            "c_atv_sn",
         ]
         labels = {
             "client": "Cliente",
@@ -82,6 +98,7 @@ class InvoiceForm(forms.ModelForm):
             "cst_ibs_cbs": "CST IBS/CBS",
             "c_class_trib_ibs_cbs": "Classificação IBS/CBS (cClassTrib)",
             "c_ind_op_ibs_cbs": "Indicador da Operação (cIndOp)",
+            "c_atv_sn": "Atividade Simples Nacional (cAtvSN)",
         }
         widgets = {
             "issue_date": forms.DateInput(
@@ -126,6 +143,7 @@ class InvoiceForm(forms.ModelForm):
             "c_ind_op_ibs_cbs": forms.TextInput(
                 attrs={"class": "form-control font-monospace", "placeholder": "ex: 100301"}
             ),
+            "c_atv_sn": forms.Select(attrs={"class": "form-select"}),
         }
 
     def __init__(self, *args, **kwargs):
@@ -134,8 +152,15 @@ class InvoiceForm(forms.ModelForm):
         self.fields["cst_ibs_cbs"].required = False
         self.fields["c_class_trib_ibs_cbs"].required = False
         self.fields["c_ind_op_ibs_cbs"].required = False
+        self.fields["c_atv_sn"].choices = C_ATV_SN_CHOICES
+        self.fields["c_atv_sn"].required = False
         if not self.instance.pk and not self.initial.get("issue_date"):
             self.fields["issue_date"].initial = datetime.date.today
+        explicit_initial = kwargs.get("initial") or {}
+        if self.instance._state.adding and not explicit_initial.get("c_atv_sn"):
+            default_c_atv_sn = _default_c_atv_sn()
+            self.initial["c_atv_sn"] = default_c_atv_sn
+            self.fields["c_atv_sn"].initial = default_c_atv_sn
 
     def clean_currency(self):
         curr = self.cleaned_data.get("currency", "CAD")
@@ -170,6 +195,19 @@ class InvoiceForm(forms.ModelForm):
 
     def clean_c_ind_op_ibs_cbs(self):
         return (self.cleaned_data.get("c_ind_op_ibs_cbs") or "").strip()
+
+    def clean_c_atv_sn(self):
+        val = normalize_c_atv_sn(self.cleaned_data.get("c_atv_sn"), zero_pad=False)
+        return val or _default_c_atv_sn(self.instance)
+
+    def clean(self):
+        cleaned_data = super().clean()
+        c_class_trib = (cleaned_data.get("c_class_trib_ibs_cbs") or "").strip()
+        c_atv_sn = cleaned_data.get("c_atv_sn") or _default_c_atv_sn(self.instance)
+        if c_class_trib:
+            for err in validate_c_atv_sn_and_c_class_trib(c_atv_sn, c_class_trib):
+                self.add_error("c_atv_sn", err.message)
+        return cleaned_data
 
 
 class InvoiceItemForm(forms.ModelForm):
@@ -236,6 +274,7 @@ class InvoiceTemplateForm(forms.ModelForm):
             "cst_ibs_cbs",
             "c_class_trib_ibs_cbs",
             "c_ind_op_ibs_cbs",
+            "c_atv_sn",
         ]
         labels = {
             "name": "Nome",
@@ -248,6 +287,7 @@ class InvoiceTemplateForm(forms.ModelForm):
             "cst_ibs_cbs": "CST IBS/CBS",
             "c_class_trib_ibs_cbs": "Classificação IBS/CBS (cClassTrib)",
             "c_ind_op_ibs_cbs": "Indicador da Operação (cIndOp)",
+            "c_atv_sn": "Atividade Simples Nacional (cAtvSN)",
         }
         widgets = {
             "name": forms.TextInput(attrs={"class": "form-control"}),
@@ -284,6 +324,7 @@ class InvoiceTemplateForm(forms.ModelForm):
             "c_ind_op_ibs_cbs": forms.TextInput(
                 attrs={"class": "form-control font-monospace", "placeholder": "ex: 100301"}
             ),
+            "c_atv_sn": forms.Select(attrs={"class": "form-select"}),
         }
 
     def __init__(self, *args, **kwargs):
@@ -292,6 +333,13 @@ class InvoiceTemplateForm(forms.ModelForm):
         self.fields["cst_ibs_cbs"].required = False
         self.fields["c_class_trib_ibs_cbs"].required = False
         self.fields["c_ind_op_ibs_cbs"].required = False
+        self.fields["c_atv_sn"].choices = C_ATV_SN_CHOICES
+        self.fields["c_atv_sn"].required = False
+        explicit_initial = kwargs.get("initial") or {}
+        if self.instance._state.adding and not explicit_initial.get("c_atv_sn"):
+            default_c_atv_sn = _default_c_atv_sn()
+            self.initial["c_atv_sn"] = default_c_atv_sn
+            self.fields["c_atv_sn"].initial = default_c_atv_sn
 
     def clean_nfse_description(self):
         desc = self.cleaned_data.get("nfse_description", "")
@@ -322,6 +370,19 @@ class InvoiceTemplateForm(forms.ModelForm):
 
     def clean_c_ind_op_ibs_cbs(self):
         return (self.cleaned_data.get("c_ind_op_ibs_cbs") or "").strip()
+
+    def clean_c_atv_sn(self):
+        val = normalize_c_atv_sn(self.cleaned_data.get("c_atv_sn"), zero_pad=False)
+        return val or _default_c_atv_sn(self.instance)
+
+    def clean(self):
+        cleaned_data = super().clean()
+        c_class_trib = (cleaned_data.get("c_class_trib_ibs_cbs") or "").strip()
+        c_atv_sn = cleaned_data.get("c_atv_sn") or _default_c_atv_sn(self.instance)
+        if c_class_trib:
+            for err in validate_c_atv_sn_and_c_class_trib(c_atv_sn, c_class_trib):
+                self.add_error("c_atv_sn", err.message)
+        return cleaned_data
 
 
 class InvoiceTemplateItemForm(forms.ModelForm):
@@ -404,6 +465,8 @@ class CompanySettingsForm(forms.ModelForm):
             "debug_email": "E-mail de Depuração",
             "phone_number": "Telefone",
             "enable_cbs_ibs": "Ativar Grupo IBS/CBS na DPS Nacional",
+            "reg_ap_ibscbs_sn": "Regime de Apuração IBS/CBS no Simples Nacional (regApIBSCBSSN)",
+            "c_atv_sn": "Atividade Padrão no Simples Nacional (cAtvSN)",
         }
         help_texts = {
             "auto_finalize_invoices": "Finaliza automaticamente invoices em rascunho na data de emissão.",
@@ -413,6 +476,8 @@ class CompanySettingsForm(forms.ModelForm):
             "debug_email": "Se preenchido, todos os e-mails são redirecionados para este endereço de teste.",
             "phone_number": "Telefone de contato da empresa.",
             "enable_cbs_ibs": "Habilita o preenchimento do grupo IBS/CBS na DPS Nacional (Reforma Tributária - LC 214/2025). Mantenha desativado até a vigência oficial ou adesão voluntária.",
+            "reg_ap_ibscbs_sn": "Indica o regime de apuração do IBS e da CBS para optantes do Simples Nacional (NT 009 Release 4). Padrão para Simples Nacional: 1.",
+            "c_atv_sn": "Enquadramento padrão da atividade conforme LC 123/2006 (NT 009 Release 4). Para consultoria sujeita ao Fator R: 9.",
         }
         widgets = {
             "enable_cbs_ibs": forms.CheckboxInput(
@@ -492,6 +557,10 @@ class CompanySettingsForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["reg_ap_ibscbs_sn"].choices = REG_AP_IBSCBS_SN_CHOICES
+        self.fields["reg_ap_ibscbs_sn"].required = False
+        self.fields["c_atv_sn"].choices = C_ATV_SN_CHOICES
+        self.fields["c_atv_sn"].required = False
         if self.is_bound and self.data.get("address_city_ibge"):
             ibge = self.data.get("address_city_ibge")
         elif self.instance and self.instance.pk:
@@ -530,6 +599,22 @@ class CompanySettingsForm(forms.ModelForm):
                     "ME/EPP do Simples Nacional devem emitir pelo Emissor Nacional desde 01/11/2026."
                 )
         return provider
+
+    def clean_reg_ap_ibscbs_sn(self):
+        val = (self.cleaned_data.get("reg_ap_ibscbs_sn") or "").strip()
+        if val:
+            return val
+        if self.instance and not self.instance._state.adding and self.instance.reg_ap_ibscbs_sn:
+            return self.instance.reg_ap_ibscbs_sn
+        return "1"
+
+    def clean_c_atv_sn(self):
+        val = (self.cleaned_data.get("c_atv_sn") or "").strip()
+        if val:
+            return val
+        if self.instance and not self.instance._state.adding and self.instance.c_atv_sn:
+            return self.instance.c_atv_sn
+        return "9"
 
     def clean(self):
         cleaned_data = super().clean()

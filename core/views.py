@@ -40,6 +40,7 @@ from .forms import (
     InvoiceDraftMetadataForm,
 )
 from .models import (
+    C_ATV_SN_CHOICES,
     Client,
     CompanySettings,
     Invoice,
@@ -52,6 +53,10 @@ from .models import (
     DEFAULT_NFSE_DESCRIPTION_TEMPLATE,
 )
 from .pdf_service import generate_pdf_bytes
+from core.nfse.nacional.rtc_simples import (
+    normalize_c_atv_sn,
+    validate_c_atv_sn_and_c_class_trib,
+)
 from .services import (
     audit_consolidations,
     attach_recommended_pl,
@@ -503,7 +508,11 @@ def invoice_create(request):
                     return redirect(f"{detail_url}?next={quote(safe_next)}")
                 return redirect(detail_url)
     else:
-        initial = {"nfse_description": DEFAULT_NFSE_DESCRIPTION_TEMPLATE}
+        company = CompanySettings.load()
+        initial = {
+            "nfse_description": DEFAULT_NFSE_DESCRIPTION_TEMPLATE,
+            "c_atv_sn": getattr(company, "c_atv_sn", None) or "9",
+        }
         client_id = request.GET.get("client_id")
         if client_id:
             initial["client"] = client_id
@@ -548,6 +557,7 @@ def invoice_detail(request, pk, extra_context=None):
         "invoice": invoice,
         "item_form": item_form,
         "company": company,
+        "c_atv_sn_choices": C_ATV_SN_CHOICES,
         "suggested_exchange_rate": suggested_exchange_rate,
         "latest_nfse_log": latest_nfse_log,
         "nfse_logs": nfse_logs,
@@ -804,6 +814,16 @@ def htmx_update_fiscal_codes(request, pk):
     cst_ibs = request.POST.get("cst_ibs_cbs", "").strip()
     c_class = request.POST.get("c_class_trib_ibs_cbs", "").strip()
     c_ind = request.POST.get("c_ind_op_ibs_cbs", "").strip()
+    raw_c_atv_sn = request.POST.get("c_atv_sn", "").strip()
+    c_atv_sn = normalize_c_atv_sn(raw_c_atv_sn, zero_pad=False)
+    valid_c_atv_sn = {code for code, _ in C_ATV_SN_CHOICES}
+
+    effective_c_atv_sn = (
+        (c_atv_sn or "9") if "c_atv_sn" in request.POST else (invoice.c_atv_sn or "9")
+    )
+    effective_c_class = (
+        c_class if "c_class_trib_ibs_cbs" in request.POST else (invoice.c_class_trib_ibs_cbs or "")
+    )
 
     error_message = None
     if not trib_nac:
@@ -816,6 +836,14 @@ def htmx_update_fiscal_codes(request, pk):
         error_message = "A Classificação IBS/CBS (cClassTrib) deve ter no máximo 6 caracteres."
     elif len(c_ind) > 6:
         error_message = "O Indicador da Operação (cIndOp) deve ter no máximo 6 caracteres."
+    elif "c_atv_sn" in request.POST and c_atv_sn and c_atv_sn not in valid_c_atv_sn:
+        error_message = "Código de Atividade do Simples Nacional (cAtvSN) inválido."
+    elif effective_c_class:
+        ub14_errors = validate_c_atv_sn_and_c_class_trib(
+            effective_c_atv_sn, effective_c_class
+        )
+        if ub14_errors:
+            error_message = ub14_errors[0].message
 
     if error_message:
         return render(
@@ -830,6 +858,8 @@ def htmx_update_fiscal_codes(request, pk):
                 "draft_cst_ibs": cst_ibs,
                 "draft_c_class": c_class,
                 "draft_c_ind": c_ind,
+                "draft_c_atv_sn": c_atv_sn if "c_atv_sn" in request.POST else None,
+                "c_atv_sn_choices": C_ATV_SN_CHOICES,
                 "is_editing": True,
             },
             status=400,
@@ -853,12 +883,15 @@ def htmx_update_fiscal_codes(request, pk):
     if "c_ind_op_ibs_cbs" in request.POST:
         invoice.c_ind_op_ibs_cbs = c_ind
         update_fields.append("c_ind_op_ibs_cbs")
+    if "c_atv_sn" in request.POST:
+        invoice.c_atv_sn = c_atv_sn or "9"
+        update_fields.append("c_atv_sn")
 
     invoice.save(update_fields=update_fields)
     return render(
         request,
         "core/partials/invoice_fiscal_codes.html",
-        {"invoice": invoice},
+        {"invoice": invoice, "c_atv_sn_choices": C_ATV_SN_CHOICES},
     )
 
 
@@ -1013,6 +1046,7 @@ def clone_invoice(request, pk):
         cst_ibs_cbs=original.cst_ibs_cbs,
         c_class_trib_ibs_cbs=original.c_class_trib_ibs_cbs,
         c_ind_op_ibs_cbs=original.c_ind_op_ibs_cbs,
+        c_atv_sn=original.c_atv_sn,
     )
     for item in original.items.all():
         InvoiceItem.objects.create(
@@ -1583,6 +1617,7 @@ def htmx_get_invoice_template(request, pk):
             "cst_ibs_cbs": template.cst_ibs_cbs,
             "c_class_trib_ibs_cbs": template.c_class_trib_ibs_cbs,
             "c_ind_op_ibs_cbs": template.c_ind_op_ibs_cbs,
+            "c_atv_sn": template.c_atv_sn,
             "items": items,
         }
     )

@@ -38,6 +38,16 @@
             <label class="form-label small mb-0 text-muted">Indicador da Operação (cIndOp)</label>
             <input type="text" name="c_ind_op_ibs_cbs" class="form-control form-control-sm font-monospace" value="{% if draft_c_ind is not None %}{{ draft_c_ind }}{% else %}{{ invoice.c_ind_op_ibs_cbs|default:'100301' }}{% endif %}" placeholder="ex: 100301">
         </div>
+        <div class="mb-2">
+            <label class="form-label small mb-0 text-muted">Atividade Simples Nacional (cAtvSN)</label>
+            <select name="c_atv_sn" class="form-select form-select-sm">
+                {% with current_c_atv_sn=draft_c_atv_sn|default:invoice.c_atv_sn|default:'9' %}
+                {% for code, label in c_atv_sn_choices %}
+                <option value="{{ code }}" {% if current_c_atv_sn == code %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+                {% endwith %}
+            </select>
+        </div>
         <div class="d-flex gap-2 justify-content-end">
             <button type="button" class="btn btn-sm btn-outline-secondary" onclick="document.getElementById('fiscal-codes-edit-form').reset(); document.getElementById('fiscal-codes-edit-form').classList.add('d-none'); document.getElementById('fiscal-codes-content').classList.remove('d-none');">Cancelar</button>
             <button type="submit" class="btn btn-sm btn-primary">Salvar</button>
@@ -51,6 +61,7 @@
         <div class="mb-1"><strong>NBS:</strong> <code>{{ invoice.codigo_nbs|default:"-" }}</code></div>
         <div class="mb-1"><strong>CST IBS/CBS:</strong> <code>{{ invoice.cst_ibs_cbs|default:"-" }}</code></div>
         <div class="mb-1"><strong>cClassTrib:</strong> <code>{{ invoice.c_class_trib_ibs_cbs|default:"-" }}</code></div>
-        <div><strong>cIndOp:</strong> <code>{{ invoice.c_ind_op_ibs_cbs|default:"-" }}</code></div>
+        <div class="mb-1"><strong>cIndOp:</strong> <code>{{ invoice.c_ind_op_ibs_cbs|default:"-" }}</code></div>
+        <div><strong>cAtvSN (Simples):</strong> <code>{{ invoice.c_atv_sn|default:"-" }}</code></div>
     </div>
 </div>

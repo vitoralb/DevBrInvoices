@@ -1255,3 +1255,293 @@ class CbsIbsDpsV102AndRelease3Tests(_BaseCbsIbsDpsTests):
         )
         pdf_bytes = bytes(danfse.output())
         self.assertTrue(pdf_bytes.startswith(b"%PDF"))
+
+
+class Release4SimplesNacionalPrepTests(_BaseCbsIbsDpsTests):
+    def setUp(self):
+        super().setUp()
+        self.user = User.objects.create_user(username="r4_user", password="password")
+        self.client_http = HttpClient()
+        self.client_http.login(username="r4_user", password="password")
+
+    def test_model_defaults_for_release4_simples_fields(self):
+        self.assertEqual(self.company.reg_ap_ibscbs_sn, "1")
+        self.assertEqual(self.company.c_atv_sn, "9")
+        self.assertEqual(self.invoice.c_atv_sn, "9")
+
+        tmpl = InvoiceTemplate.objects.create(
+            name="R4 Default Template",
+            codigo_tributacao_nacional="010101",
+            codigo_nbs="115029000",
+        )
+        self.assertEqual(tmpl.c_atv_sn, "9")
+
+    def test_template_creation_and_clone_preserve_c_atv_sn(self):
+        tmpl = InvoiceTemplate.objects.create(
+            name="R4 Annex III Template",
+            currency="USD",
+            bank_details="Wire",
+            nfse_description="Services",
+            codigo_tributacao_nacional="010101",
+            codigo_servico_municipio="001",
+            codigo_nbs="115029000",
+            c_atv_sn="7",
+        )
+        InvoiceTemplateItem.objects.create(
+            template=tmpl, description="Item", quantity=1, unit_price_foreign=Decimal("100.00")
+        )
+
+        inv = Invoice.create_from_template(
+            tmpl, client=self.client_obj, invoice_number="INV-R4-TMPL"
+        )
+        self.assertEqual(inv.c_atv_sn, "7")
+
+        resp_json = self.client_http.get(f"/htmx/template-details/{tmpl.id}/")
+        self.assertEqual(resp_json.status_code, 200)
+        self.assertEqual(resp_json.json()["c_atv_sn"], "7")
+
+        resp_clone = self.client_http.post(reverse("clone_invoice", args=[inv.id]))
+        self.assertEqual(resp_clone.status_code, 302)
+        cloned = Invoice.objects.exclude(id__in=[self.invoice.id, inv.id]).get()
+        self.assertEqual(cloned.c_atv_sn, "7")
+
+    def test_htmx_update_fiscal_codes_updates_and_validates_c_atv_sn(self):
+        self.invoice.status = "DRAFT"
+        self.invoice.save(update_fields=["status"])
+
+        resp_ok = self.client_http.post(
+            reverse("htmx_update_fiscal_codes", args=[self.invoice.id]),
+            data={
+                "codigo_tributacao_nacional": "010101",
+                "codigo_servico_municipio": "001",
+                "codigo_nbs": "115029000",
+                "cst_ibs_cbs": "410",
+                "c_class_trib_ibs_cbs": "410004",
+                "c_ind_op_ibs_cbs": "100301",
+                "c_atv_sn": "7",
+            },
+        )
+        self.assertEqual(resp_ok.status_code, 200)
+        self.invoice.refresh_from_db()
+        self.assertEqual(self.invoice.c_atv_sn, "7")
+        self.assertIn("cAtvSN (Simples):", resp_ok.content.decode("utf-8"))
+
+        resp_bad = self.client_http.post(
+            reverse("htmx_update_fiscal_codes", args=[self.invoice.id]),
+            data={
+                "codigo_tributacao_nacional": "010101",
+                "codigo_servico_municipio": "001",
+                "codigo_nbs": "115029000",
+                "c_atv_sn": "99",
+            },
+        )
+        self.assertEqual(resp_bad.status_code, 400)
+        self.assertIn(
+            "Código de Atividade do Simples Nacional (cAtvSN) inválido",
+            resp_bad.content.decode("utf-8"),
+        )
+        self.invoice.refresh_from_db()
+        self.assertEqual(self.invoice.c_atv_sn, "7")
+
+    def test_forms_save_and_tolerate_omitted_release4_fields(self):
+        base_company_data = {
+            "company_name": self.company.company_name,
+            "cnpj": "12.345.678/0001-95",
+            "inscricao_municipal": self.company.inscricao_municipal,
+            "opening_date": self.company.opening_date,
+            "address_city_ibge": "3550308",
+            "document_series": "1",
+            "next_document_number": 1,
+            "nfse_provider": "NACIONAL",
+            "email": self.company.email,
+            "auto_invoice_hour": 9,
+        }
+        # Omitted Release 4 fields remain valid via fallback
+        form_omitted = CompanySettingsForm(data=base_company_data, instance=self.company)
+        self.assertTrue(form_omitted.is_valid(), form_omitted.errors)
+        saved_omitted = form_omitted.save()
+        self.assertEqual(saved_omitted.reg_ap_ibscbs_sn, "1")
+        self.assertEqual(saved_omitted.c_atv_sn, "9")
+
+        # Explicit update
+        form_explicit = CompanySettingsForm(
+            data={**base_company_data, "reg_ap_ibscbs_sn": "3", "c_atv_sn": "7"},
+            instance=self.company,
+        )
+        self.assertTrue(form_explicit.is_valid(), form_explicit.errors)
+        saved_explicit = form_explicit.save()
+        self.assertEqual(saved_explicit.reg_ap_ibscbs_sn, "3")
+        self.assertEqual(saved_explicit.c_atv_sn, "7")
+
+        # invoice_create GET initializes c_atv_sn from CompanySettings.c_atv_sn ("7")
+        resp_get = self.client_http.get(reverse("invoice_create"))
+        self.assertEqual(resp_get.status_code, 200)
+        self.assertContains(resp_get, '<option value="7" selected>')
+
+        # InvoiceForm accepts omitted and explicit c_atv_sn
+        base_inv = {
+            "client": self.client_obj.id,
+            "invoice_number": "INV-R4-FORM-1",
+            "issue_date": "2026-12-10",
+            "currency": "USD",
+            "codigo_tributacao_nacional": "010101",
+            "codigo_nbs": "115029000",
+            "nfse_description": "Service",
+        }
+        inv_form_omitted = InvoiceForm(data=base_inv)
+        self.assertTrue(inv_form_omitted.is_valid(), inv_form_omitted.errors)
+        self.assertEqual(inv_form_omitted.cleaned_data["c_atv_sn"], "7")
+
+        inv_form_explicit = InvoiceForm(
+            data={**base_inv, "invoice_number": "INV-R4-FORM-2", "c_atv_sn": "14"}
+        )
+        self.assertTrue(inv_form_explicit.is_valid(), inv_form_explicit.errors)
+        self.assertEqual(inv_form_explicit.cleaned_data["c_atv_sn"], "14")
+
+        # InvoiceTemplateForm accepts omitted and explicit c_atv_sn
+        base_tmpl = {
+            "name": "R4 Form Tmpl 1",
+            "currency": "USD",
+            "codigo_tributacao_nacional": "010101",
+            "codigo_nbs": "115029000",
+            "nfse_description": "Service",
+        }
+        tmpl_form_omitted = InvoiceTemplateForm(data=base_tmpl)
+        self.assertTrue(tmpl_form_omitted.is_valid(), tmpl_form_omitted.errors)
+        self.assertEqual(tmpl_form_omitted.cleaned_data["c_atv_sn"], "7")
+
+        tmpl_form_explicit = InvoiceTemplateForm(
+            data={**base_tmpl, "name": "R4 Form Tmpl 2", "c_atv_sn": "9"}
+        )
+        self.assertTrue(tmpl_form_explicit.is_valid(), tmpl_form_explicit.errors)
+        self.assertEqual(tmpl_form_explicit.cleaned_data["c_atv_sn"], "9")
+
+    @override_settings(NFSE_NACIONAL_LAYOUT_VERSION="1.02")
+    def test_dps_keeps_release4_xml_tags_commented_out_and_validates_xsd(self):
+        self.company.enable_cbs_ibs = True
+        self.company.reg_ap_ibscbs_sn = "1"
+        self.company.c_atv_sn = "9"
+        self.company.save()
+
+        provider = NacionalProvider()
+        _, signed_xml, _ = provider._build_and_sign_dps(
+            self.invoice, self.company, 50, "4242"
+        )
+        self.assertNotIn("<regApIBSCBSSN>", signed_xml)
+        self.assertNotIn("<cAtvSN>", signed_xml)
+
+        xsd_path = os.path.join(
+            str(settings.BASE_DIR),
+            "core",
+            "nfse",
+            "nacional",
+            "xsd",
+            "esquemas-xsd-producao-restrita-20261208",
+            "1.02",
+            "DPS_v1.02.xsd",
+        )
+        xmlschema = etree.XMLSchema(etree.parse(xsd_path))
+        doc = etree.fromstring(signed_xml.encode("utf-8"))
+        self.assertTrue(xmlschema.validate(doc), [e.message for e in xmlschema.error_log])
+
+    def test_forms_enforce_ub14_90_c_atv_sn_90_validation(self):
+        base_inv = {
+            "client": self.client_obj.id,
+            "invoice_number": "INV-R4-UB14-1",
+            "issue_date": "2026-12-10",
+            "currency": "USD",
+            "codigo_tributacao_nacional": "010101",
+            "codigo_nbs": "115029000",
+            "nfse_description": "Service",
+            "c_atv_sn": "90",
+        }
+        # Direct export (410004) and domestic taxable (000001) reject cAtvSN=90
+        form_exp = InvoiceForm(
+            data={**base_inv, "c_class_trib_ibs_cbs": "410004"}
+        )
+        self.assertFalse(form_exp.is_valid())
+        self.assertIn("c_atv_sn", form_exp.errors)
+
+        form_tax = InvoiceForm(
+            data={
+                **base_inv,
+                "invoice_number": "INV-R4-UB14-2",
+                "c_class_trib_ibs_cbs": "000001",
+            }
+        )
+        self.assertFalse(form_tax.is_valid())
+        self.assertIn("c_atv_sn", form_tax.errors)
+
+        # tpRBSN=0 (410001) allows cAtvSN=90
+        form_ok = InvoiceForm(
+            data={
+                **base_inv,
+                "invoice_number": "INV-R4-UB14-3",
+                "c_class_trib_ibs_cbs": "410001",
+            }
+        )
+        self.assertTrue(form_ok.is_valid(), form_ok.errors)
+
+        # InvoiceTemplateForm enforces UB14-90 identically
+        tmpl_bad = InvoiceTemplateForm(
+            data={
+                "name": "UB14 Bad Template",
+                "currency": "USD",
+                "codigo_tributacao_nacional": "010101",
+                "codigo_nbs": "115029000",
+                "nfse_description": "Service",
+                "c_class_trib_ibs_cbs": "410004",
+                "c_atv_sn": "90",
+            }
+        )
+        self.assertFalse(tmpl_bad.is_valid())
+        self.assertIn("c_atv_sn", tmpl_bad.errors)
+
+    def test_htmx_update_fiscal_codes_ub14_90_and_zero_padded_c_atv_sn(self):
+        self.invoice.status = "DRAFT"
+        self.invoice.save(update_fields=["status"])
+
+        # Rejects cAtvSN=90 with export cClassTrib=410004 (HTTP 400)
+        resp_ub14 = self.client_http.post(
+            reverse("htmx_update_fiscal_codes", args=[self.invoice.id]),
+            data={
+                "codigo_tributacao_nacional": "010101",
+                "codigo_servico_municipio": "001",
+                "codigo_nbs": "115029000",
+                "cst_ibs_cbs": "410",
+                "c_class_trib_ibs_cbs": "410004",
+                "c_ind_op_ibs_cbs": "",
+                "c_atv_sn": "90",
+            },
+        )
+        self.assertEqual(resp_ub14.status_code, 400)
+        self.assertIn("UB14-90", resp_ub14.content.decode("utf-8"))
+
+        # Accepts zero-padded '09' and normalizes it to '9'
+        resp_padded = self.client_http.post(
+            reverse("htmx_update_fiscal_codes", args=[self.invoice.id]),
+            data={
+                "codigo_tributacao_nacional": "010101",
+                "codigo_servico_municipio": "001",
+                "codigo_nbs": "115029000",
+                "cst_ibs_cbs": "410",
+                "c_class_trib_ibs_cbs": "410004",
+                "c_atv_sn": "09",
+            },
+        )
+        self.assertEqual(resp_padded.status_code, 200)
+        self.invoice.refresh_from_db()
+        self.assertEqual(self.invoice.c_atv_sn, "9")
+
+    @override_settings(NFSE_NACIONAL_LAYOUT_VERSION="1.02")
+    def test_dps_rejects_c_atv_sn_90_for_export_when_cbs_ibs_enabled(self):
+        self.company.enable_cbs_ibs = True
+        self.company.save()
+        self.invoice.c_class_trib_ibs_cbs = "410004"
+        self.invoice.c_atv_sn = "90"
+        self.invoice.save()
+
+        provider = NacionalProvider()
+        with self.assertRaises(ValueError) as ctx:
+            provider._build_and_sign_dps(self.invoice, self.company, 51, "4242")
+        self.assertIn("UB14-90", str(ctx.exception))

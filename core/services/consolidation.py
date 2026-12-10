@@ -1,5 +1,6 @@
 import logging
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
+from core.utils.rounding import round_money
 from datetime import date
 from dateutil.relativedelta import relativedelta
 from django.db.models import Sum, Max, Min
@@ -13,6 +14,10 @@ from .. import signals as _signals
 logger = logging.getLogger(__name__)
 
 from .tax_calculations import *
+from .tax_calculations import (
+    _calculate_rbt12_and_fator_r_exact,
+    _calculate_simples_tax_exact,
+)
 
 
 def consolidate_month(month_year, actual_pro_labore=None, force_actual_pro_labore=False):
@@ -59,7 +64,7 @@ def _consolidate_month_inner(
     )
 
     if force_actual_pro_labore and actual_pro_labore is not None:
-        consolidation.actual_pro_labore_paid = Decimal(str(actual_pro_labore))
+        consolidation.actual_pro_labore_paid = round_money(actual_pro_labore)
     elif consolidation.esocial_synced:
         # eSocial synced months are strictly locked to their imported value
         pass
@@ -102,23 +107,25 @@ def _consolidate_month_inner(
     consolidation.total_revenue_export = revenue_export
     consolidation.save()
 
-    rbt12, fator_r, pl_sum, cpp_sum = calculate_rbt12_and_fator_r(first_day)
-    applied_annex = "ANNEX_III" if fator_r >= Decimal("28.00") else "ANNEX_V"
+    rbt12_exact, fator_r_exact, pl_sum_exact, cpp_sum_exact = _calculate_rbt12_and_fator_r_exact(
+        first_day
+    )
+    applied_annex = "ANNEX_III" if fator_r_exact >= Decimal("28") else "ANNEX_V"
 
-    das_tax, das_cpp_tax = calculate_simples_tax(
-        revenue_internal, revenue_export, rbt12, applied_annex, month_year
+    das_tax_exact, das_cpp_tax_exact = _calculate_simples_tax_exact(
+        revenue_internal, revenue_export, rbt12_exact, applied_annex, month_year
     )
     inss_tax = calculate_inss(consolidation.actual_pro_labore_paid, month_year)
     irrf_tax = calculate_irrf(consolidation.actual_pro_labore_paid, month_year)
 
     consolidation.status = "CONSOLIDATED"
-    consolidation.rbt12 = rbt12
-    consolidation.fator_r_ratio = fator_r
-    consolidation.fator_r_payroll_sum = pl_sum
-    consolidation.fator_r_cpp_sum = cpp_sum
+    consolidation.rbt12 = round_money(rbt12_exact)
+    consolidation.fator_r_ratio = round_money(fator_r_exact)
+    consolidation.fator_r_payroll_sum = round_money(pl_sum_exact)
+    consolidation.fator_r_cpp_sum = round_money(cpp_sum_exact)
     consolidation.applied_annex = applied_annex
-    consolidation.das_tax = das_tax
-    consolidation.das_cpp_tax = das_cpp_tax
+    consolidation.das_tax = round_money(das_tax_exact)
+    consolidation.das_cpp_tax = round_money(das_cpp_tax_exact)
     consolidation.inss_tax = inss_tax
     consolidation.irrf_tax = irrf_tax
     consolidation.save()

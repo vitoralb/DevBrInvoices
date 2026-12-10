@@ -3,6 +3,7 @@ import json
 import os
 from decimal import Decimal
 from datetime import datetime
+from core.utils.rounding import round_money
 
 
 @functools.lru_cache(maxsize=16)
@@ -118,7 +119,7 @@ def get_minimum_salary(reference_date):
     return Decimal(str(lowest_bracket["max_value"]))
 
 
-def calculate_inss(pro_labore_amount, reference_date):
+def _calculate_inss_exact(pro_labore_amount, reference_date) -> Decimal:
     table = get_active_table("INSS", reference_date)
     if not table:
         raise ValueError(f"No active tax table found for INSS on {reference_date}")
@@ -136,8 +137,8 @@ def calculate_inss(pro_labore_amount, reference_date):
 
     amount = Decimal(str(pro_labore_amount))
     base_calc = min(amount, ceiling)
-    inss = base_calc * Decimal("0.11")
+    return max(Decimal("0"), base_calc * Decimal("0.11"))
 
-    from decimal import ROUND_HALF_UP
 
-    return max(Decimal("0.00"), inss).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+def calculate_inss(pro_labore_amount, reference_date):
+    return round_money(_calculate_inss_exact(pro_labore_amount, reference_date))

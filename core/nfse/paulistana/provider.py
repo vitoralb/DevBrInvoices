@@ -15,6 +15,7 @@ from .client import NFeClient, extract_paulistana_xml_errors
 import core.nfse.paulistana.schemas_v1.tipos_nfe_v01 as v1
 from xsdata.models.datatype import XmlDate
 from core.services import _prepare_nf_data
+from core.utils.rounding import round_money
 from .rps_signer import assinar_rps_v1
 from .utils import to_xml
 
@@ -174,8 +175,8 @@ class PaulistanaProvider(NFSeProvider):
                     amount_brl, _, effective_rate_pct = _prepare_nf_data(invoice)
                     result.aliquota_iss = effective_rate_pct
                     result.valor_iss = (
-                        (amount_brl * (effective_rate_pct / Decimal("100.0"))).quantize(
-                            Decimal("0.01")
+                        round_money(
+                            amount_brl * effective_rate_pct / Decimal("100")
                         )
                         if effective_rate_pct
                         else Decimal("0.00")

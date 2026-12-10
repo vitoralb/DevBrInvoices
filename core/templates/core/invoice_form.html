@@ -69,7 +69,7 @@
                     </div>
 
                     <!-- Collapsible Boilerplate & Secondary Config Accordion -->
-                    {% with has_fiscal_errors=form.bank_details.errors|add:form.nfse_description.errors|add:form.codigo_tributacao_nacional.errors|add:form.codigo_servico_municipio.errors|add:form.codigo_nbs.errors|add:form.cst_ibs_cbs.errors|add:form.c_class_trib_ibs_cbs.errors|add:form.c_ind_op_ibs_cbs.errors %}
+                    {% with has_fiscal_errors=form.bank_details.errors|add:form.nfse_description.errors|add:form.codigo_tributacao_nacional.errors|add:form.codigo_servico_municipio.errors|add:form.codigo_nbs.errors|add:form.cst_ibs_cbs.errors|add:form.c_class_trib_ibs_cbs.errors|add:form.c_ind_op_ibs_cbs.errors|add:form.c_atv_sn.errors %}
                     <div class="accordion mb-4" id="macroAccordion">
                         <div class="accordion-item">
                             <h2 class="accordion-header" id="headingFiscalBank">
@@ -127,6 +127,12 @@
                                             {{ form.c_ind_op_ibs_cbs }}
                                             {% if form.c_ind_op_ibs_cbs.help_text %}<small class="form-text text-muted">{{ form.c_ind_op_ibs_cbs.help_text }}</small>{% endif %}
                                             {{ form.c_ind_op_ibs_cbs.errors }}
+                                        </div>
+                                        <div class="col-md-6">
+                                            {{ form.c_atv_sn.label_tag }}
+                                            {{ form.c_atv_sn }}
+                                            {% if form.c_atv_sn.help_text %}<small class="form-text text-muted">{{ form.c_atv_sn.help_text }}</small>{% endif %}
+                                            {{ form.c_atv_sn.errors }}
                                         </div>
                                     </div>
 
@@ -365,6 +371,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
                     const cIndOpInput = document.querySelector('[name="c_ind_op_ibs_cbs"]');
                     if (cIndOpInput && data.c_ind_op_ibs_cbs !== undefined) cIndOpInput.value = data.c_ind_op_ibs_cbs;
+
+                    const cAtvSnInput = document.querySelector('[name="c_atv_sn"]');
+                    if (cAtvSnInput && data.c_atv_sn !== undefined) cAtvSnInput.value = data.c_atv_sn;
                     
                     formsetContainer.innerHTML = '';
                     totalFormsInput.value = '0';

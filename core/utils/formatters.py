@@ -1,5 +1,6 @@
 import re
 from decimal import Decimal
+from core.utils.rounding import round_decimal
 
 
 def format_cnpj(value: str | None) -> str:
@@ -55,8 +56,9 @@ def format_cep(value: str | None) -> str:
 
 
 def format_money_pt_br(value: float | Decimal | int | None, decimals: int = 2) -> str:
-    """Formats a numeric value into Brazilian currency format (1.234,56)."""
+    """Formats a numeric value into Brazilian currency format (1.234,56) with RFB rounding."""
     if value is None:
         return f"0,{'0' * decimals}"
-    return f"{value:,.{decimals}f}".replace(",", "_").replace(".", ",").replace("_", ".")
+    rounded = round_decimal(value, decimals)
+    return f"{rounded:,.{decimals}f}".replace(",", "_").replace(".", ",").replace("_", ".")
 

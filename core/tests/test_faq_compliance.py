@@ -1,6 +1,7 @@
 import uuid
 from datetime import date, datetime, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
+from core.utils.rounding import round_money
 from unittest.mock import patch, MagicMock
 
 from django.core.cache import cache
@@ -46,9 +47,7 @@ class TaxCalculationsFaqComplianceTest(TestCase):
         rate_internal = calculate_approx_tax_rate_pct(
             rbt12, annex_type, reference_date, is_export=False
         )
-        expected_internal = bracket.nominal_rate.quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+        expected_internal = round_money(bracket.nominal_rate)
         self.assertEqual(rate_internal, expected_internal)
 
         # Export: nominal rate minus PIS, COFINS, ISS exemptions
@@ -58,9 +57,7 @@ class TaxCalculationsFaqComplianceTest(TestCase):
         exempt_frac = (
             bracket.pis_allocation + bracket.cofins_allocation + bracket.iss_allocation
         ) / Decimal("100")
-        expected_export = (bracket.nominal_rate * (Decimal("1") - exempt_frac)).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+        expected_export = round_money(bracket.nominal_rate * (Decimal("1") - exempt_frac))
         self.assertEqual(rate_export, expected_export)
         self.assertLess(rate_export, rate_internal)
 
@@ -74,9 +71,7 @@ class TaxCalculationsFaqComplianceTest(TestCase):
         exempt_frac = (
             bracket.pis_allocation + bracket.cofins_allocation + bracket.iss_allocation
         ) / Decimal("100")
-        expected = (bracket.nominal_rate * (Decimal("1") - exempt_frac)).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+        expected = round_money(bracket.nominal_rate * (Decimal("1") - exempt_frac))
         self.assertEqual(rate, expected)
 
     def test_calculate_approx_tax_rate_invalid_annex(self):

@@ -1,6 +1,7 @@
 import logging
 import csv
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
+from core.utils.rounding import round_decimal, round_money
 from datetime import timedelta
 from django.db import transaction
 from django.db.models.functions import Coalesce
@@ -10,7 +11,12 @@ import requests
 
 logger = logging.getLogger(__name__)
 
-from .tax_calculations import calculate_rbt12_and_fator_r, calculate_simples_tax
+from .tax_calculations import (
+    _calculate_rbt12_and_fator_r_exact,
+    _calculate_simples_tax_exact,
+    calculate_rbt12_and_fator_r,
+    calculate_simples_tax,
+)
 from .consolidation import consolidate_month
 
 
@@ -43,9 +49,7 @@ def fetch_exchange_rate(target_date, currency="CAD"):
         if rows:
             latest_row = rows[-1]
             venda_rate_str = latest_row[4].replace(",", ".")
-            return Decimal(venda_rate_str).quantize(
-                Decimal("0.0001"), rounding=ROUND_HALF_UP
-            )
+            return round_decimal(Decimal(venda_rate_str), 4)
     except Exception as e:
         logger.warning(f"Error fetching exchange rate from BCB: {e}")
 
@@ -76,11 +80,11 @@ def get_approx_tax_rate_pct(invoice_or_nf) -> Decimal:
         if not issue_date:
             return Decimal("0.00")
 
-        rbt12, fator_r, _, _ = calculate_rbt12_and_fator_r(
+        rbt12, fator_r, _, _ = _calculate_rbt12_and_fator_r_exact(
             issue_date.replace(day=1),
             use_ideal_pro_labore=True,
         )
-        annex = "ANNEX_III" if fator_r >= Decimal("28.00") else "ANNEX_V"
+        annex = "ANNEX_III" if fator_r >= Decimal("28") else "ANNEX_V"
 
         if hasattr(invoice_or_nf, "is_export"):
             is_export = invoice_or_nf.is_export
@@ -117,25 +121,20 @@ def get_approx_tax_rate_pct(invoice_or_nf) -> Decimal:
 
 @transaction.atomic
 def _prepare_nf_data(invoice):
-    total_foreign = sum(
-        (item.total_price_foreign for item in invoice.items.all()),
-        Decimal("0.00"),
-    )
+    total_foreign = invoice.total_foreign
     if not invoice.exchange_rate_to_brl:
         raise ValueError(
             f"Exchange rate not set for invoice {invoice.invoice_number}. "
             "Cannot prepare NF data without a valid exchange rate."
         )
-    amount_brl = (total_foreign * invoice.exchange_rate_to_brl).quantize(
-        Decimal("0.01"), rounding=ROUND_HALF_UP
-    )
+    amount_brl = round_money(total_foreign * invoice.exchange_rate_to_brl)
 
     try:
-        rbt12, fator_r, _, _ = calculate_rbt12_and_fator_r(
+        rbt12, fator_r, _, _ = _calculate_rbt12_and_fator_r_exact(
             invoice.issue_date.replace(day=1),
             use_ideal_pro_labore=True,
         )
-        annex = "ANNEX_III" if fator_r >= Decimal("28.00") else "ANNEX_V"
+        annex = "ANNEX_III" if fator_r >= Decimal("28") else "ANNEX_V"
 
         is_export = True
         if hasattr(invoice, "nota_fiscal") and invoice.nota_fiscal:
@@ -146,13 +145,11 @@ def _prepare_nf_data(invoice):
         rev_internal = Decimal("0.00") if is_export else amount_brl
         rev_export = amount_brl if is_export else Decimal("0.00")
 
-        das_tax, _ = calculate_simples_tax(
+        das_tax_exact, _ = _calculate_simples_tax_exact(
             rev_internal, rev_export, rbt12, annex, invoice.issue_date
         )
         effective_rate_pct = (
-            (das_tax / amount_brl * Decimal("100")).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
-            )
+            round_money((das_tax_exact / amount_brl) * Decimal("100"))
             if amount_brl > 0
             else Decimal("0.00")
         )

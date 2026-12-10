@@ -29,6 +29,12 @@ from core.nfse.base import (
     extract_nota_fiscal,
 )
 from core.nfse.cert import _temp_cert_file
+from core.nfse.nacional.rtc_simples import (
+    normalize_c_atv_sn,
+    validate_c_atv_sn_and_c_class_trib,
+    validate_nfse_regime,
+)
+from core.utils.rounding import round_money
 
 from .schemas import v1_01 as schemas_v1_01
 from .schemas import v1_02 as schemas_v1_02
@@ -639,11 +645,31 @@ class NacionalProvider(NFSeProvider):
         else:
             c_trib_mun_val = None
 
+        # NT009 Release 4 (24/12/2026) — Simples Nacional fields piped and ready to enable
+        # once Release 4 XSDs add regApIBSCBSSN (TcregTrib) and cAtvSN (Tccserv).
+        reg_ap_ibscbs_sn = (
+            str(getattr(company, "reg_ap_ibscbs_sn", "") or "").strip() or "1"
+        )
+        _, regime_errors = validate_nfse_regime(
+            op_simp_nac=3,
+            reg_ap_ibscbs_sn=reg_ap_ibscbs_sn,
+            reg_ap_trib_sn=1,
+        )
+        if regime_errors:
+            raise ValueError(regime_errors[0].message)
+
+        # Normalize unpadded ('9'); switch to zero_pad=True if Dec 24 XSD requires '09'.
+        c_atv_sn = (
+            normalize_c_atv_sn(getattr(invoice, "c_atv_sn", ""), zero_pad=False)
+            or normalize_c_atv_sn(getattr(company, "c_atv_sn", ""), zero_pad=False)
+            or "9"
+        )
+
         from core.services import get_approx_tax_rate_pct
 
         approx_rate_pct = get_approx_tax_rate_pct(invoice)
         if approx_rate_pct > Decimal("0.00"):
-            tot_trib = schemas.TctribTotal(p_tot_trib_sn=f"{approx_rate_pct:.2f}")
+            tot_trib = schemas.TctribTotal(p_tot_trib_sn=f"{round_money(approx_rate_pct):.2f}")
         else:
             tot_trib = schemas.TctribTotal(ind_tot_trib=schemas.TstipoIndTotTrib.VALUE_0)
 
@@ -702,6 +728,11 @@ class NacionalProvider(NFSeProvider):
                     str(getattr(invoice, "c_class_trib_ibs_cbs", "") or "").strip()
                     or "410004"
                 )[:6]
+                ub14_errors = validate_c_atv_sn_and_c_class_trib(
+                    c_atv_sn, c_class_trib
+                )
+                if ub14_errors:
+                    raise ValueError(ub14_errors[0].message)
                 c_ind_op = str(getattr(invoice, "c_ind_op_ibs_cbs", "") or "").strip()[:6]
                 # Rule E0859: cIndOp is NOT allowed when there is no IBS/CBS taxation (ind_gIBSCBS = 0).
                 c_ind_op_val = (
@@ -723,7 +754,7 @@ class NacionalProvider(NFSeProvider):
                 md_prestacao="1",  # 1 = Transfronteiriço
                 vinc_prest="0",  # 0 = Sem Vínculo societário
                 tp_moeda=tp_moeda,
-                v_fatura=f"{total_foreign:.2f}",
+                v_fatura=f"{round_money(total_foreign):.2f}",
                 mec_afcomex_p="01",  # 01 = Nenhum
                 mec_afcomex_t="01",  # 01 = Nenhum
                 mov_temp_bens="1",  # 1 = Não vinculado a movimentação física
@@ -741,6 +772,11 @@ class NacionalProvider(NFSeProvider):
                     str(getattr(invoice, "c_class_trib_ibs_cbs", "") or "").strip()
                     or "410004"
                 )[:6]
+                ub14_errors = validate_c_atv_sn_and_c_class_trib(
+                    c_atv_sn, c_class_trib
+                )
+                if ub14_errors:
+                    raise ValueError(ub14_errors[0].message)
                 c_ind_op = (
                     str(getattr(invoice, "c_ind_op_ibs_cbs", "") or "").strip()
                     or "100301"
@@ -763,7 +799,7 @@ class NacionalProvider(NFSeProvider):
                 md_prestacao="1",  # 1 = Transfronteiriço
                 vinc_prest="0",  # 0 = Sem Vínculo societário
                 tp_moeda=tp_moeda,
-                v_serv_moeda=f"{total_foreign:.2f}",
+                v_serv_moeda=f"{round_money(total_foreign):.2f}",
                 mec_afcomex_p="01",  # 01 = Nenhum
                 mec_afcomex_t="01",  # 01 = Nenhum
                 mov_temp_bens="1",  # 1 = Não vinculado a movimentação física
@@ -792,6 +828,8 @@ class NacionalProvider(NFSeProvider):
                     reg_trib=schemas.TcregTrib(
                         op_simp_nac="3",  # 3 = Optante - ME/EPP (Simples Nacional)
                         reg_ap_trib_sn="1",  # 1 = Apuração SN
+                        # TODO(NT009 Release 4 - 24/12/2026): Uncomment after regenerating schemas from Release 4 XSDs
+                        # reg_ap_ibscbs_sn=reg_ap_ibscbs_sn,  # 1 = IBS/CBS pelo SN; 2 = CBS SN + IBS regular; 3 = Regular
                         reg_esp_trib="0",  # 0 = Nenhum
                     ),
                 ),
@@ -802,16 +840,19 @@ class NacionalProvider(NFSeProvider):
                         c_trib_nac=c_trib_nac,
                         c_trib_mun=c_trib_mun_val,
                         c_nbs=c_nbs,
+                        # TODO(NT009 Release 4 - 24/12/2026): Uncomment after regenerating schemas from Release 4 XSDs
+                        # c_atv_sn=c_atv_sn,  # 9 = Serviços sujeitos ao Fator R (Anexo III ou V)
                         x_desc_serv=service_desc,
                     ),
                     com_ext=com_ext,
                 ),
                 valores=schemas.TcinfoValores(
-                    v_serv_prest=schemas.TcvservPrest(v_serv=f"{amount_brl:.2f}"),
+                    v_serv_prest=schemas.TcvservPrest(v_serv=f"{round_money(amount_brl):.2f}"),
                     trib=schemas.TcinfoTributacao(
                         trib_mun=schemas.TctribMunicipal(
                             trib_issqn="3",  # 3 = Exportação de serviço
                             c_pais_result=country_code,
+                            # Check against Release 4 homologation: RFB rule E0580 warns tpRetISSQN only applies when tribISSQN=1.
                             tp_ret_issqn="1",  # 1 = Não Retido
                         ),
                         tot_trib=tot_trib,

@@ -7,6 +7,7 @@ from typing import List, Optional, Tuple
 import requests
 from django.conf import settings
 from core.utils.http import logged_post, logged_get
+from core.utils.rounding import round_money
 from lxml import etree
 from xsdata.formats.dataclass.parsers import XmlParser
 from xsdata.formats.dataclass.parsers.config import ParserConfig
@@ -465,12 +466,18 @@ class NFeClient:
                 "O lote de RPS excede o limite máximo permitido de 50 documentos."
             )
 
-        valor_servicos = sum(
-            Decimal(str(r.valor_servicos or "0.00")) for r in lote_rps
-        ).quantize(Decimal("0.01"))
-        valor_deducoes = sum(
-            Decimal(str(r.valor_deducoes or "0.00")) for r in lote_rps
-        ).quantize(Decimal("0.01"))
+        valor_servicos = round_money(
+            sum(
+                (Decimal(str(r.valor_servicos or "0.00")) for r in lote_rps),
+                Decimal("0.00"),
+            )
+        )
+        valor_deducoes = round_money(
+            sum(
+                (Decimal(str(r.valor_deducoes or "0.00")) for r in lote_rps),
+                Decimal("0.00"),
+            )
+        )
 
         pedido = PedidoEnvioLoteRpsV1(
             cabecalho=PedidoEnvioLoteRpsV1.Cabecalho(

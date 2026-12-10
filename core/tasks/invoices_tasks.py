@@ -12,6 +12,7 @@ from ..services import (
 )
 from ..pdf_service import generate_pdf_bytes
 from ..email_service import send_email_with_debug, _format_from_email
+from ..utils.rounding import round_money
 
 logger = get_task_logger(__name__)
 
@@ -293,10 +294,8 @@ def process_daily_invoices_task(force=False):
             failsafe_triggered = True
             failsafe_reason = exchange_rate_error
         elif exchange_rate:
-            total_foreign = sum(
-                item.total_price_foreign for item in invoice.items.all()
-            )
-            amount_brl = total_foreign * Decimal(str(exchange_rate))
+            total_foreign = invoice.total_foreign
+            amount_brl = round_money(total_foreign * Decimal(str(exchange_rate)))
             if amount_brl > Decimal("100000.00"):
                 failsafe_triggered = True
                 failsafe_reason = f"Valor total em BRL ({amount_brl}) excede o limite de R$ 100.000,00."

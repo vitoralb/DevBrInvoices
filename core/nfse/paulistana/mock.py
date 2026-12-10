@@ -23,6 +23,7 @@ from core.nfse.paulistana.schemas.tipos_nfe_v02 import (
     TpNaoSim,
 )
 from core.nfse.paulistana.utils import to_xml
+from core.utils.rounding import round_decimal, round_money
 
 logger = logging.getLogger(__name__)
 
@@ -114,12 +115,12 @@ def build_mock_paulistana_nfse_xml(
     else:
         tributacao_nfe = "T"
         valor_iss = (
-            (amount_brl * (effective_rate_pct / Decimal("100.0"))).quantize(Decimal("0.01"))
+            round_money(amount_brl * effective_rate_pct / Decimal("100"))
             if effective_rate_pct
             else Decimal("0.00")
         )
         aliq_serv = (
-            (effective_rate_pct / Decimal("100.0")).quantize(Decimal("0.0001"))
+            round_decimal(effective_rate_pct / Decimal("100"), 4)
             if effective_rate_pct
             else Decimal("0.0000")
         )

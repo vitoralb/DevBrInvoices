@@ -203,6 +203,24 @@
                                 {% endif %}
                             </div>
                         </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" for="{{ form.reg_ap_ibscbs_sn.id_for_label }}">
+                                {{ form.reg_ap_ibscbs_sn.label }}
+                                <span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle ms-1">NT009 R4</span>
+                            </label>
+                            {{ form.reg_ap_ibscbs_sn }}
+                            {% if form.reg_ap_ibscbs_sn.help_text %}<small class="form-text text-muted">{{ form.reg_ap_ibscbs_sn.help_text }}</small>{% endif %}
+                            {% if form.reg_ap_ibscbs_sn.errors %}<div class="text-danger small mt-1">{{ form.reg_ap_ibscbs_sn.errors|join:", " }}</div>{% endif %}
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" for="{{ form.c_atv_sn.id_for_label }}">
+                                {{ form.c_atv_sn.label }}
+                                <span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle ms-1">NT009 R4</span>
+                            </label>
+                            {{ form.c_atv_sn }}
+                            {% if form.c_atv_sn.help_text %}<small class="form-text text-muted">{{ form.c_atv_sn.help_text }}</small>{% endif %}
+                            {% if form.c_atv_sn.errors %}<div class="text-danger small mt-1">{{ form.c_atv_sn.errors|join:", " }}</div>{% endif %}
+                        </div>
                     </div>
                 </div>
             </div>

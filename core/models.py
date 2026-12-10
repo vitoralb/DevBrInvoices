@@ -8,6 +8,7 @@ from core.fields import EncryptedTextField
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator, MaxValueValidator, RegexValidator
 from django.utils import timezone
+from core.utils.rounding import round_money
 
 numeric_series_validator = RegexValidator(
     r"^\d{1,5}$", "A série deve conter apenas dígitos numéricos (1 a 5 dígitos)."
@@ -40,6 +41,24 @@ def paulistana_emission_blocked(today=None):
 ALLOWED_PROVIDERS_BY_IBGE = {
     "3550308": ["PAULISTANA", "NACIONAL"],
 }
+
+REG_AP_IBSCBS_SN_CHOICES = [
+    ("1", "1 - IBS e CBS apurados pelo Simples Nacional"),
+    ("2", "2 - CBS apurada pelo SN e IBS pelo regime regular"),
+    ("3", "3 - IBS e CBS apurados pelo regime regular"),
+]
+
+C_ATV_SN_CHOICES = [
+    ("7", "7 - Serviços com ISS (exclusivamente Anexo III)"),
+    ("8", "8 - Serviços contábeis com ISS fixo (Anexo III)"),
+    ("9", "9 - Serviços sujeitos ao Fator R (Anexo III ou V)"),
+    ("10", "10 - Transporte municipal de passageiros - 16.01 (Anexo III)"),
+    ("11", "11 - Locação de bens móveis / sem ISS (Anexo III)"),
+    ("12", "12 - Construção civil - 7.02 e 7.05 (Anexo III)"),
+    ("13", "13 - Construção civil - 7.02 e 7.05 (Anexo IV)"),
+    ("14", "14 - Prestação de serviços (Anexo IV)"),
+    ("90", "90 - Operações não tributadas"),
+]
 
 
 def get_allowed_providers(ibge_code):
@@ -150,6 +169,18 @@ class CompanySettings(models.Model):
     enable_cbs_ibs = models.BooleanField(
         default=False,
         help_text="Habilita o preenchimento do grupo IBS/CBS na DPS Nacional (Reforma Tributária).",
+    )
+    reg_ap_ibscbs_sn = models.CharField(
+        max_length=1,
+        choices=REG_AP_IBSCBS_SN_CHOICES,
+        default="1",
+        help_text="Regime de apuração tributária do IBS e da CBS pelo Simples Nacional (regApIBSCBSSN - NT009 Release 4).",
+    )
+    c_atv_sn = models.CharField(
+        max_length=2,
+        choices=C_ATV_SN_CHOICES,
+        default="9",
+        help_text="Código padrão da atividade do Simples Nacional conforme LC 123/2006 (cAtvSN - NT009 Release 4).",
     )
 
     class Meta:
@@ -355,6 +386,13 @@ class Invoice(models.Model):
         default="100301",
         help_text="Código Indicador da Operação (cIndOp) do IBS/CBS",
     )
+    c_atv_sn = models.CharField(
+        max_length=2,
+        choices=C_ATV_SN_CHOICES,
+        blank=True,
+        default="9",
+        help_text="Código da atividade do Simples Nacional conforme LC 123/2006 (cAtvSN - NT009 Release 4)",
+    )
 
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
@@ -376,14 +414,15 @@ class Invoice(models.Model):
 
     @property
     def total_foreign(self):
-        return sum(item.total_price_foreign for item in self.items.all())
+        return sum(
+            (item.total_price_foreign for item in self.items.all()),
+            Decimal("0.00"),
+        )
 
     @property
     def total_brl(self):
         if self.exchange_rate_to_brl:
-            return (self.total_foreign * self.exchange_rate_to_brl).quantize(
-                Decimal("0.01")
-            )
+            return round_money(self.total_foreign * self.exchange_rate_to_brl)
         return None
 
     @property
@@ -449,6 +488,7 @@ class Invoice(models.Model):
             "cst_ibs_cbs": template.cst_ibs_cbs,
             "c_class_trib_ibs_cbs": template.c_class_trib_ibs_cbs,
             "c_ind_op_ibs_cbs": template.c_ind_op_ibs_cbs,
+            "c_atv_sn": template.c_atv_sn,
         }
         invoice_data.update(kwargs)
         invoice = cls.objects.create(**invoice_data)
@@ -482,7 +522,7 @@ class InvoiceItem(models.Model):
 
     @property
     def total_price_foreign(self):
-        return (self.quantity * self.unit_price_foreign).quantize(Decimal("0.01"))
+        return round_money(self.quantity * self.unit_price_foreign)
 
     def save(self, *args, **kwargs):
         self.full_clean()
@@ -975,6 +1015,13 @@ class InvoiceTemplate(models.Model):
         default="100301",
         help_text="Código Indicador da Operação (cIndOp) do IBS/CBS",
     )
+    c_atv_sn = models.CharField(
+        max_length=2,
+        choices=C_ATV_SN_CHOICES,
+        blank=True,
+        default="9",
+        help_text="Código da atividade do Simples Nacional conforme LC 123/2006 (cAtvSN - NT009 Release 4)",
+    )
     created_at = models.DateTimeField(auto_now_add=True, null=True)
     updated_at = models.DateTimeField(auto_now=True, null=True)
 
@@ -1025,7 +1072,7 @@ class InvoiceTemplateItem(models.Model):
 
     @property
     def total_price_foreign(self):
-        return (self.quantity * self.unit_price_foreign).quantize(Decimal("0.01"))
+        return round_money(self.quantity * self.unit_price_foreign)
 
     def __str__(self):
         return self.description

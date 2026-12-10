@@ -1,5 +1,6 @@
 import logging
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
+from core.utils.rounding import round_money
 from datetime import date, timedelta
 from dateutil.relativedelta import relativedelta
 from django.db.models import Sum
@@ -20,9 +21,7 @@ logger = logging.getLogger(__name__)
 
 def calculate_irrf(pro_labore_amount, reference_date):
     inss_deduction = calculate_inss(pro_labore_amount, reference_date)
-    base_calc = (Decimal(str(pro_labore_amount)) - inss_deduction).quantize(
-        Decimal("0.01"), rounding=ROUND_HALF_UP
-    )
+    base_calc = Decimal(str(pro_labore_amount)) - inss_deduction
 
     logger.debug(
         "Calculating IRRF for Pró-labore: %s, INSS Deduction: %s, Base Calc: %s",
@@ -38,9 +37,7 @@ def calculate_irrf(pro_labore_amount, reference_date):
         bracket = get_applicable_bracket("IRRF", base_calc, reference_date)
         nominal_rate = bracket.nominal_rate / Decimal("100")
         irrf = (base_calc * nominal_rate) - bracket.deduction
-        return max(Decimal("0.00"), irrf).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+        return round_money(max(Decimal("0.00"), irrf))
     except ValueError as e:
         logger.debug(
             "No applicable IRRF bracket found for base calculation %s on %s. Returning 0.00. Error: %s",
@@ -51,13 +48,8 @@ def calculate_irrf(pro_labore_amount, reference_date):
         return Decimal("0.00")
 
 
-def calculate_rbt12_and_fator_r(target_month_year, use_ideal_pro_labore=False):
-    """Calculate trailing 12-month revenue (RBT12) and Fator R for a given month.
-
-    Fator R for Month X is based on payroll and revenue of the 12 preceding months (X-12 to X-1).
-    For < 12 months of operation, uses the proportional annualization formula.
-    For the very first month, uses current month's values × 12.
-    """
+def _calculate_rbt12_and_fator_r_exact(target_month_year, use_ideal_pro_labore=False):
+    """Exact (unrounded) RBT12, Fator R percentage, payroll sum, and CPP sum."""
     company = CompanySettings.load()
     if not company:
         raise ValueError("Company settings not configured.")
@@ -115,8 +107,8 @@ def calculate_rbt12_and_fator_r(target_month_year, use_ideal_pro_labore=False):
             sum_revenue = rev * 12
             sum_payroll = (current.actual_pro_labore_paid + current.das_cpp_tax) * 12
         else:
-            sum_revenue = Decimal("0.00")
-            sum_payroll = Decimal("0.00")
+            sum_revenue = Decimal("0")
+            sum_payroll = Decimal("0")
             logger.debug(
                 "No consolidation found for %s. Assuming zero revenue and payroll.",
                 target_month_year,
@@ -138,31 +130,43 @@ def calculate_rbt12_and_fator_r(target_month_year, use_ideal_pro_labore=False):
         cpp_sum = (cpp_sum / months_active) * 12
 
     if use_ideal_pro_labore and sum_revenue > 0:
-        target_payroll = (sum_revenue * Decimal("0.28")).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+        target_payroll = sum_revenue * Decimal("0.28")
         if sum_payroll < target_payroll:
             pl_sum += target_payroll - sum_payroll
             sum_payroll = target_payroll
 
     if sum_revenue > 0:
-        fator_r = ((sum_payroll / sum_revenue) * Decimal("100")).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+        fator_r = (sum_payroll / sum_revenue) * Decimal("100")
     else:
-        fator_r = Decimal("0.00")
+        fator_r = Decimal("0")
 
-    sum_revenue = sum_revenue.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return sum_revenue, fator_r, pl_sum, cpp_sum
+
+
+def calculate_rbt12_and_fator_r(target_month_year, use_ideal_pro_labore=False):
+    """Calculate trailing 12-month revenue (RBT12) and Fator R for a given month.
+
+    Fator R for Month X is based on payroll and revenue of the 12 preceding months (X-12 to X-1).
+    For < 12 months of operation, uses the proportional annualization formula.
+    For the very first month, uses current month's values × 12.
+    """
+    sum_revenue, fator_r, pl_sum, cpp_sum = _calculate_rbt12_and_fator_r_exact(
+        target_month_year, use_ideal_pro_labore=use_ideal_pro_labore
+    )
+    sum_revenue_rounded = round_money(sum_revenue)
+    fator_r_rounded = round_money(fator_r)
+    pl_sum_rounded = round_money(pl_sum)
+    cpp_sum_rounded = round_money(cpp_sum)
 
     logger.debug(
         "RBT12/Fator R for %s: Revenue=%s, Payroll=%s, Fator R=%s%%",
         target_month_year,
-        sum_revenue,
-        sum_payroll,
-        fator_r,
+        sum_revenue_rounded,
+        pl_sum + cpp_sum,
+        fator_r_rounded,
     )
 
-    return sum_revenue, fator_r, pl_sum, cpp_sum
+    return sum_revenue_rounded, fator_r_rounded, pl_sum_rounded, cpp_sum_rounded
 
 
 def calculate_ideal_pro_labore(target_month, estimated_current_revenue=None):
@@ -243,9 +247,9 @@ def calculate_ideal_pro_labore(target_month, estimated_current_revenue=None):
     if total_revenue <= 0:
         return Decimal("0.00")
 
-    # Estimate current month's CPP assuming Annex III
-    current_rbt12, _, _, _ = calculate_rbt12_and_fator_r(target_month)
-    _, current_cpp = calculate_simples_tax(
+    # Estimate current month's CPP assuming Annex III using exact intermediates
+    current_rbt12, _, _, _ = _calculate_rbt12_and_fator_r_exact(target_month)
+    _, current_cpp = _calculate_simples_tax_exact(
         Decimal("0.00"), current_revenue, current_rbt12, "ANNEX_III", target_month
     )
 
@@ -254,25 +258,24 @@ def calculate_ideal_pro_labore(target_month, estimated_current_revenue=None):
         and settings.CPP_ACCUMULATION_START_DATE
     ):
         if target_month < settings.CPP_ACCUMULATION_START_DATE:
-            current_cpp = Decimal("0.00")
+            current_cpp = Decimal("0")
 
     ideal_pl = (Decimal("0.28") * total_revenue) - total_payroll - current_cpp
 
-    return max(Decimal("0.00"), ideal_pl + 1).quantize(
-        Decimal("0.01"), rounding=ROUND_HALF_UP
-    )
+    return round_money(max(Decimal("0.00"), ideal_pl + Decimal("1")))
 
 
-def calculate_simples_tax(
+def _calculate_simples_tax_exact(
     revenue_internal, revenue_export, rbt12, annex_type, reference_date
 ):
+    """Exact (unrounded) Simples Nacional DAS and CPP tax amounts."""
     try:
         bracket = get_applicable_bracket(annex_type, rbt12, reference_date)
     except ValueError:
-        return Decimal("0.00"), Decimal("0.00")
+        return Decimal("0"), Decimal("0")
 
     if not bracket or rbt12 == 0:
-        return Decimal("0.00"), Decimal("0.00")
+        return Decimal("0"), Decimal("0")
 
     nominal_rate = bracket.nominal_rate / Decimal("100")
     effective_rate = ((rbt12 * nominal_rate) - bracket.deduction) / rbt12
@@ -283,20 +286,25 @@ def calculate_simples_tax(
     export_exemptions = (
         bracket.pis_allocation + bracket.cofins_allocation + bracket.iss_allocation
     ) / Decimal("100")
-    effective_export_rate = effective_rate * (Decimal("1.00") - export_exemptions)
+    effective_export_rate = effective_rate * (Decimal("1") - export_exemptions)
     tax_export = revenue_export * effective_export_rate
 
-    total_tax = (tax_internal + tax_export).quantize(
-        Decimal("0.01"), rounding=ROUND_HALF_UP
-    )
+    total_tax = tax_internal + tax_export
 
     # Calculate CPP portion
     cpp_allocation = bracket.cpp_allocation / Decimal("100")
-    cpp_tax = (
-        (revenue_internal + revenue_export) * effective_rate * cpp_allocation
-    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    cpp_tax = (revenue_internal + revenue_export) * effective_rate * cpp_allocation
 
     return total_tax, cpp_tax
+
+
+def calculate_simples_tax(
+    revenue_internal, revenue_export, rbt12, annex_type, reference_date
+):
+    total_tax, cpp_tax = _calculate_simples_tax_exact(
+        revenue_internal, revenue_export, rbt12, annex_type, reference_date
+    )
+    return round_money(total_tax), round_money(cpp_tax)
 
 
 def calculate_approx_tax_rate_pct(rbt12, annex_type, reference_date, is_export):
@@ -320,7 +328,7 @@ def calculate_approx_tax_rate_pct(rbt12, annex_type, reference_date, is_export):
         ) / Decimal("100")
         rate = rate * (Decimal("1") - exempt)
 
-    return rate.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return round_money(rate)
 
 
 def is_month_closed(month_year: date, today: date | None = None) -> bool:
@@ -455,9 +463,9 @@ def attach_recommended_pl(consolidation, all_cons_dict=None):
         )
         consolidation.proj_prev_cpp = cpp_agg["cpp"]
 
-    # Current CPP
-    current_rbt12, _, _, _ = calculate_rbt12_and_fator_r(consolidation.month_year)
-    _, current_cpp = calculate_simples_tax(
+    # Current CPP (keep exact intermediate until assigning display attributes)
+    current_rbt12, _, _, _ = _calculate_rbt12_and_fator_r_exact(consolidation.month_year)
+    _, current_cpp_exact = _calculate_simples_tax_exact(
         Decimal("0.00"),
         consolidation.total_revenue,
         current_rbt12,
@@ -470,15 +478,15 @@ def attach_recommended_pl(consolidation, all_cons_dict=None):
         and settings.CPP_ACCUMULATION_START_DATE
     ):
         if consolidation.month_year < settings.CPP_ACCUMULATION_START_DATE:
-            current_cpp = Decimal("0.00")
+            current_cpp_exact = Decimal("0")
 
-    consolidation.proj_cpp = current_cpp
+    consolidation.proj_cpp = round_money(current_cpp_exact)
 
     if consolidation.proj_rbt12 > 0:
-        consolidation.proj_fator_r = (
-            (consolidation.proj_pl_sum + consolidation.proj_prev_cpp + current_cpp)
+        consolidation.proj_fator_r = round_money(
+            (consolidation.proj_pl_sum + consolidation.proj_prev_cpp + current_cpp_exact)
             / consolidation.proj_rbt12
-            * 100
-        ).quantize(Decimal("0.01"))
+            * Decimal("100")
+        )
     else:
         consolidation.proj_fator_r = Decimal("0.00")

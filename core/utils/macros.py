@@ -1,5 +1,6 @@
 from dateutil.relativedelta import relativedelta
 from core.utils.formatters import format_money_pt_br, format_cnpj
+from core.utils.rounding import round_decimal, round_money
 
 # Backward compatibility alias
 _format_money_pt_br = format_money_pt_br
@@ -62,7 +63,7 @@ def apply_invoice_macros(text, invoice, language="en", extra_context=None):
         if language == "pt-br":
             replacements["{{ value_original }}"] = format_money_pt_br(val)
         else:
-            replacements["{{ value_original }}"] = f"{val:,.2f}"
+            replacements["{{ value_original }}"] = f"{round_money(val):,.2f}"
     except:
         replacements["{{ value_original }}"] = "0,00" if language == "pt-br" else "0.00"
 
@@ -71,7 +72,7 @@ def apply_invoice_macros(text, invoice, language="en", extra_context=None):
         if language == "pt-br":
             replacements["{{ value_brl }}"] = _format_money_pt_br(val)
         else:
-            replacements["{{ value_brl }}"] = f"{val:,.2f}"
+            replacements["{{ value_brl }}"] = f"{round_money(val):,.2f}"
     except:
         replacements["{{ value_brl }}"] = "0,00" if language == "pt-br" else "0.00"
 
@@ -81,7 +82,7 @@ def apply_invoice_macros(text, invoice, language="en", extra_context=None):
                 invoice.exchange_rate_to_brl, decimals=4
             )
         else:
-            replacements["{{ exchange_rate }}"] = f"{invoice.exchange_rate_to_brl:,.4f}"
+            replacements["{{ exchange_rate }}"] = f"{round_decimal(invoice.exchange_rate_to_brl, 4):,.4f}"
     else:
         replacements["{{ exchange_rate }}"] = (
             "0,0000" if language == "pt-br" else "0.0000"
@@ -102,7 +103,7 @@ def apply_invoice_macros(text, invoice, language="en", extra_context=None):
                 replacements[k] = (
                     format_money_pt_br(v, decimals=2)
                     if language == "pt-br"
-                    else f"{v:,.2f}"
+                    else f"{round_money(v):,.2f}"
                 )
             else:
                 replacements[k] = str(v)
@@ -137,13 +138,9 @@ def get_email_content(template_type, invoice, extra_context=None):
         for k, v in extra_context.items():
             if isinstance(v, Decimal):
                 if language == "pt-br":
-                    v = (
-                        f"{v:,.2f}".replace(",", "_")
-                        .replace(".", ",")
-                        .replace("_", ".")
-                    )
+                    v = format_money_pt_br(v, decimals=2)
                 else:
-                    v = f"{v:,.2f}"
+                    v = f"{round_money(v):,.2f}"
             subject = subject.replace(k, str(v))
             body = body.replace(k, str(v))
 

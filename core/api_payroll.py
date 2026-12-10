@@ -14,12 +14,11 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 
 from .models import CompanySettings, MonthlyConsolidation
-
-TWO = Decimal("0.01")
+from core.utils.rounding import round_money
 
 
 def _money(value) -> str:
-    return str((value or Decimal("0")).quantize(TWO))
+    return str(round_money(value or Decimal("0")))
 
 
 def _authorized(request) -> bool:
